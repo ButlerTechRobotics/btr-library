@@ -18,7 +18,10 @@ param(
     [string]$Notes = ""
 )
 
-$ErrorActionPreference = "Stop"
+# Not "Stop": Windows PowerShell 5.1 turns any stderr output from git/gh/dotnet into a terminating error
+# (e.g. `gh release view` printing "release not found" for a new version). Native commands are checked
+# through $LASTEXITCODE below instead.
+$ErrorActionPreference = "Continue"
 $repo = Split-Path -Parent $PSScriptRoot
 $proj = Join-Path $repo "src\BtrLibrary.csproj"
 $out  = Join-Path $repo "src\bin\Release\net48"
