@@ -30,6 +30,7 @@ src/
   Bridge.cs           Claude bridge: MCP server (HTTP on 127.0.0.1:47115/mcp), BridgeTools.cs = its tools, BridgeHost.cs = start/stop
   Support.cs          Settings (HKCU\Software\BtrLibrary), thumbnails, natural sort, icons, embedded assets
   Assets/             brand_10/15/20.png, icon_*.png, Fonts/*.ttf (Barlow, SIL OFL). Embedded with LogicalName = file name.
+plugin/               BTR Cortex Claude Code plugin (skills + reference); .claude-plugin/marketplace.json lists it
 manifest/library.json Team parts list (copied next to the DLL at build). 355 parts: WCP gears/pulleys/sprockets/bearings/chain + motors, PDH/PDP 2.0, Limelights.
 scripts/              release.ps1 (build + installer + GitHub release), install.bat / uninstall.bat (dev RegAsm), New-FrcLibrary.ps1
 installer/            BtrLibrary.iss (Inno Setup 6)
@@ -158,6 +159,21 @@ page through Claude in Chrome. A desktop app can't be driven that way, so the ad
 - Next for Cortex: a Claude plugin (skills like concept/compare/detail) on top of these tools; concept geometry
   (plates, tube, master sketch) as real tools instead of run_csharp; poses as configurations; plate DXF export.
   Check BTR Blockout first, since it may already cover the rough-geometry part.
+
+## BTR Cortex plugin (added 2026-12-14, written, NOT yet run end to end)
+
+`plugin/` is a Claude Code plugin (`btr-cortex`), listed by the repo-root `.claude-plugin/marketplace.json` (marketplace
+`btr`, so `/plugin install btr-cortex@btr`). Skills: setup, kickoff, brief, concept, compare, detail, checklist, calc.
+They hand off through Markdown files in the team's work folder (`plugin/reference/work-folder.md`: `btr-cortex.json`,
+`games/<game>/game.md`, `ideas.md`, `briefs/`, `concepts/` with a fenced `numbers` block that compare reads,
+`decisions.md`, `mechanisms/`). Our own skills, modelled on Cortex's flow, not copied from it.
+- SOLIDWORKS work goes through the bridge tools. Concept geometry uses `run_csharp` with the snippets in
+  `plugin/reference/solidworks-patterns.md` (block part made hidden like Hardware.Ensure, AddComponent5, pose by
+  setting Transform2, measure with GetBox). They all compile under the bridge's C# 5 compiler (checked 2026-12-14
+  through tests/BridgeTest) but have never run in SOLIDWORKS. The pose matrix's row/column order is a guess; if arms
+  swing the wrong way, transpose it. Robot axes: +X forward, +Y up, +Z left, origin = frame centre on the floor.
+- Next: bridge tools `add_block` / `set_pose` / `measure` to replace the snippets once proven; a SessionStart hook if
+  useful; motor numbers in `plugin/reference/motors.md` need checking against vendor sheets.
 
 ## Ideas queued
 

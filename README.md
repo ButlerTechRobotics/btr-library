@@ -73,6 +73,9 @@ tools don't do. It stays off unless you tick **⋯ › Claude bridge › Allow C
 shows each command as it runs. **New access token** cuts off old setups. **Show bridge log** opens
 `%LOCALAPPDATA%\BtrLibrary\bridge.log`.
 
+For a whole Cortex-style workflow (kickoff → brief → rough concept with poses and numbers → compare → detail), install
+the **BTR Cortex** Claude Code plugin from this repo: see [plugin/README.md](plugin/README.md).
+
 ## Look and feel
 
 The task pane uses the same theme as the other BTR apps:
