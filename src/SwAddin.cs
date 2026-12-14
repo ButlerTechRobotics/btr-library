@@ -45,6 +45,7 @@ namespace BtrLibrary
                     Search = () => pane.QuickSearch(),
                     AutoAssemble = () => pane.AutoAssemble(),
                 };
+                BridgeHost.Attach(_app, _pane);
             }
             catch (Exception ex)
             {
@@ -56,6 +57,7 @@ namespace BtrLibrary
 
         public bool DisconnectFromSW()
         {
+            BridgeHost.Detach();
             _keys?.Dispose();
             _keys = null;
             try { _view?.DeleteView(); } catch { /* SOLIDWORKS is shutting down */ }

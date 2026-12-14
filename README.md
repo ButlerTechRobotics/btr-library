@@ -55,6 +55,24 @@ searchable library of FRC COTS parts in the Task Pane and lets you insert them w
 - **STEP support**: vendor STEP files are converted to SOLIDWORKS files the first time you use them, then cached.
 - **Open**, **Show file** and **Vendor page** buttons.
 
+## Claude bridge (use SOLIDWORKS from Claude Code)
+
+The add-in can run a small MCP server on your own PC, so Claude Code can read and work in SOLIDWORKS. It's the
+SOLIDWORKS side of a Cortex-style workflow. It's **off** until you turn it on, it only listens on `127.0.0.1`, and it
+needs a token.
+
+1. In the BTR pane: **⋯ › Claude bridge › On**.
+2. **⋯ › Claude bridge › Copy Claude Code setup command**, paste it into a terminal and run it once. It looks like
+   `claude mcp add --scope user --transport http btr-solidworks http://127.0.0.1:47115/mcp --header "Authorization: Bearer …"`.
+3. Restart Claude Code. `/mcp` should list **btr-solidworks**.
+
+Tools: `solidworks_status`, `list_components`, `get_selection` (measures selected holes, shafts and hex flats),
+`search_library`, `insert_part` (mates onto your selection, like the Insert button), `gear_pairs`, `belt_options`,
+`new_document`, and `run_csharp`. `run_csharp` lets Claude run C# against the SOLIDWORKS API for anything the other
+tools don't do. It stays off unless you tick **⋯ › Claude bridge › Allow Claude to run code**. The pane's status line
+shows each command as it runs. **New access token** cuts off old setups. **Show bridge log** opens
+`%LOCALAPPDATA%\BtrLibrary\bridge.log`.
+
 ## Look and feel
 
 The task pane uses the same theme as the other BTR apps:

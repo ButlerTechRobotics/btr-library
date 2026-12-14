@@ -137,6 +137,7 @@ namespace BtrLibrary
             _menu.Items.Add("Part search…   (A)", null, (s, e) => QuickSearch());
             _menu.Items.Add("Auto-assemble…   (Shift+A)", null, (s, e) => AutoAssemble());
             _menu.Items.Add(keys);
+            _menu.Items.Add(BuildBridgeMenu());
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add("Choose library folder…", null, (s, e) => ChooseRoot());
             _menu.Items.Add("Set parts list URL…", null, (s, e) => ChooseManifestUrl());
@@ -928,6 +929,70 @@ namespace BtrLibrary
             {
                 Cursor.Current = old;
             }
+        }
+
+        /// <summary>The scanned library (replaced as a whole on each scan, so safe to read from the bridge thread).</summary>
+        internal List<LibraryItem> Items => _items;
+
+        internal void ShowStatus(string text, bool bad = false) => SetStatus(text, bad);
+
+        // ================================================================ Claude bridge menu
+
+        private ToolStripMenuItem BuildBridgeMenu()
+        {
+            var menu = new ToolStripMenuItem("Claude bridge");
+            var on = new ToolStripMenuItem("On (Claude Code can use SOLIDWORKS)") { CheckOnClick = true, Checked = Settings.Bridge };
+            var code = new ToolStripMenuItem("Allow Claude to run code") { CheckOnClick = true, Checked = Settings.BridgeCode };
+            var copy = new ToolStripMenuItem("Copy Claude Code setup command");
+            var token = new ToolStripMenuItem("New access token");
+            var log = new ToolStripMenuItem("Show bridge log");
+
+            on.CheckedChanged += (s, e) =>
+            {
+                Settings.Bridge = on.Checked;
+                if (!on.Checked) { BridgeHost.Stop(); SetStatus("Claude bridge off."); return; }
+                var problem = BridgeHost.Start();
+                if (problem != null) { SetStatus("Claude bridge didn't start: " + problem, bad: true); on.Checked = false; Settings.Bridge = false; }
+                else SetStatus("Claude bridge on at " + BridgeHost.Url + ". ⋯ › Claude bridge › Copy setup command, then run it in a terminal.");
+            };
+            code.CheckedChanged += (s, e) =>
+            {
+                if (code.Checked && MessageBox.Show(this,
+                        "Claude will be able to run any C# code inside SOLIDWORKS, with your Windows account's access to files.\n\n" +
+                        "Only turn this on while you're working with Claude yourself.", "BTR Library",
+                        MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK)
+                {
+                    code.Checked = false;
+                    return;
+                }
+                Settings.BridgeCode = code.Checked;
+                SetStatus(code.Checked ? "Claude can run code in SOLIDWORKS." : "Claude can't run code.");
+            };
+            copy.Click += (s, e) =>
+            {
+                try { Clipboard.SetText(BridgeHost.SetupCommand()); } catch { }
+                SetStatus("Copied. Paste it into a terminal once (it's saved for every project), then restart Claude Code." +
+                          (BridgeHost.Running ? "" : " Turn the bridge on first."));
+            };
+            token.Click += (s, e) =>
+            {
+                Settings.BridgeToken = Bridge.NewToken();
+                if (BridgeHost.Running) BridgeHost.Restart();
+                SetStatus("New token made. Old setups stop working: copy the setup command again (run `claude mcp remove btr-solidworks` first).");
+            };
+            log.Click += (s, e) =>
+            {
+                if (System.IO.File.Exists(BridgeLog.PathName)) System.Diagnostics.Process.Start("notepad.exe", "\"" + BridgeLog.PathName + "\"");
+                else SetStatus("No bridge log yet.");
+            };
+
+            menu.DropDownItems.Add(on);
+            menu.DropDownItems.Add(code);
+            menu.DropDownItems.Add(new ToolStripSeparator());
+            menu.DropDownItems.Add(copy);
+            menu.DropDownItems.Add(token);
+            menu.DropDownItems.Add(log);
+            return menu;
         }
 
         private void SetStatus(string text, bool bad = false)

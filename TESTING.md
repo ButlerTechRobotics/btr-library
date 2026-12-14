@@ -93,6 +93,17 @@ A two-plate gearbox: matching bearing holes, a motor mount, bolt holes through b
 - [ ] Shafts are flush with both plates' outer faces. Bearings are on the outer faces.
 - [ ] Library parts already in the assembly are skipped (not treated as plates).
 
+## 9b. Claude bridge
+
+- [ ] ⋯ › Claude bridge › On. The status line shows `http://127.0.0.1:47115/mcp`. Restarting SOLIDWORKS keeps it on.
+- [ ] Copy setup command, run it in a terminal, restart Claude Code. `/mcp` shows btr-solidworks connected with 9 tools.
+- [ ] Ask Claude for the SOLIDWORKS status. It names the active doc, and the pane's status line shows "Claude: …".
+- [ ] Select two holes, then ask Claude what's selected (diameters in inches) and to put a 1/2" hex bearing in them. Both go in mated, and one Ctrl+Z removes them.
+- [ ] Ask for gear pairs at 1.5". The list matches the A-key popup.
+- [ ] With a dialog open in SOLIDWORKS, a tool call waits and then reports "busy". It doesn't hang or crash.
+- [ ] run_csharp is refused until "Allow Claude to run code" is ticked (warning dialog), then works (e.g. count the faces of the active part).
+- [ ] New access token → Claude gets 401 until it's set up again.
+
 ## 10. Release
 
 - [ ] Bump `<Version>` in `src\BtrLibrary.csproj` to 0.4.0.

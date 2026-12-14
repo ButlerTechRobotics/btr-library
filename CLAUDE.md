@@ -27,6 +27,7 @@ src/
   Belts.cs            Pulley catalogue (HTD5/GT2, width, bore), exact belt length/C-C math, options, build (pulleys + generated belt)
   Hotkeys.cs          WH_KEYBOARD thread hook on SW's UI thread; acts only when the assembly graphics view has focus
   Preview3D.cs        3D preview: Mesh, MeshCache (%LOCALAPPDATA%\BtrLibrary\Previews), ModelViewer (software z-buffer renderer)
+  Bridge.cs           Claude bridge: MCP server (HTTP on 127.0.0.1:47115/mcp), BridgeTools.cs = its tools, BridgeHost.cs = start/stop
   Support.cs          Settings (HKCU\Software\BtrLibrary), thumbnails, natural sort, icons, embedded assets
   Assets/             brand_10/15/20.png, icon_*.png, Fonts/*.ttf (Barlow, SIL OFL). Embedded with LogicalName = file name.
 manifest/library.json Team parts list (copied next to the DLL at build). 355 parts: WCP gears/pulleys/sprockets/bearings/chain + motors, PDH/PDP 2.0, Limelights.
@@ -135,6 +136,28 @@ against the real API, so expect to debug these first:
   at the MEASURED C so two concentric mates (belt inner arcs ↔ pulleys' biggest convex round = flange) don't fight;
   then flush with pulley A's outer face. PlacePair re-collects geometry after EditRebuild3 (mates move parts, and
   CompGeo is a snapshot). Auto-assembler: PairJob (gears or belt) with Choices/Builders; belt unticked where gears fit.
+
+## Claude bridge (added 2026-12-14, protocol tested, NOT yet tested inside SOLIDWORKS)
+
+Goal: a SOLIDWORKS version of JosephTLockwood/Cortex, which builds rough FRC robot concepts in Onshape by driving the web
+page through Claude in Chrome. A desktop app can't be driven that way, so the add-in serves MCP itself.
+- `Bridge.cs`: MCP over Streamable HTTP (JSON responses only, no SSE, no sessions) on a plain `TcpListener` at
+  127.0.0.1:47115/mcp. It doesn't use HttpListener because http.sys wants an admin URL ACL. It checks the Host
+  (127.0.0.1/localhost, against DNS rebinding), Origin and bearer token (`Settings.BridgeToken`, made on first use).
+  GET/DELETE return 405. JSON uses `JavaScriptSerializer` (System.Web.Extensions): arrays come back as `object[]`.
+- `BridgeTools.cs`: the tool list. SOLIDWORKS calls go through `onUi` (BridgeHost: `pane.BeginInvoke` plus a 2-minute
+  wait, then a TimeoutException that says the command still runs later). Calculators and search run on the bridge thread.
+  `insert_part` reuses `Inserter.Insert`, so all the hidden-doc rules apply. `run_csharp` compiles with CodeDom on the
+  bridge thread (C# 5 only) and runs on the UI thread. It needs `Settings.BridgeCode`, which the menu sets after a
+  warning dialog.
+- `BridgeHost.cs`: start/stop, attached in `SwAddin.ConnectToSW`. Menu: ⋯ › Claude bridge.
+- `tests/BridgeTest`: a console app that hosts the bridge without SOLIDWORKS (app = null, UI calls run inline) on port
+  47116, token `test-token`. Use it to test the protocol with Invoke-WebRequest. Verified 2026-12-14: initialize,
+  202 for notifications, tools/list, batch, parse error, unknown method, 401/403/405, search/gears/belts, and
+  run_csharp return/log/compile-error/exception.
+- Next for Cortex: a Claude plugin (skills like concept/compare/detail) on top of these tools; concept geometry
+  (plates, tube, master sketch) as real tools instead of run_csharp; poses as configurations; plate DXF export.
+  Check BTR Blockout first, since it may already cover the rough-geometry part.
 
 ## Ideas queued
 

@@ -26,6 +26,10 @@
     <Reference Include="System.IO.Compression.FileSystem" />
     <Reference Include="System.Runtime.Serialization" />
     <Reference Include="Microsoft.VisualBasic" />
+    <!-- JavaScriptSerializer for the Claude bridge's JSON-RPC. -->
+    <Reference Include="System.Web.Extensions" />
+    <!-- Lets tests\BridgeTest (the bridge without SOLIDWORKS) reach internal types. -->
+    <InternalsVisibleTo Include="BridgeTest" />
 
     <!-- BTR theme: logo/brand strip, tab icons, Barlow fonts (SIL Open Font License). -->
     <EmbeddedResource Include="Assets\*.png;Assets\Fonts\*.ttf" LogicalName="%(Filename)%(Extension)" />

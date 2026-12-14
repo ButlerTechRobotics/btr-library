@@ -63,6 +63,38 @@ namespace BtrLibrary
             set => Set("Hotkeys", value ? "1" : "0");
         }
 
+        /// <summary>Claude bridge (MCP server on 127.0.0.1) on. Off until the user turns it on.</summary>
+        public static bool Bridge
+        {
+            get => Get("Bridge") == "1";
+            set => Set("Bridge", value ? "1" : "0");
+        }
+
+        /// <summary>Let the bridge's run_csharp tool run code. Off until the user turns it on.</summary>
+        public static bool BridgeCode
+        {
+            get => Get("BridgeCode") == "1";
+            set => Set("BridgeCode", value ? "1" : "0");
+        }
+
+        public static int BridgePort
+        {
+            get => int.TryParse(Get("BridgePort"), out var p) && p > 1024 && p < 65536 ? p : BtrLibrary.Bridge.DefaultPort;
+            set => Set("BridgePort", value.ToString());
+        }
+
+        /// <summary>Bearer token Claude Code must send. Made on first use; "New access token" replaces it.</summary>
+        public static string BridgeToken
+        {
+            get
+            {
+                var t = Get("BridgeToken");
+                if (string.IsNullOrEmpty(t)) Set("BridgeToken", t = BtrLibrary.Bridge.NewToken());
+                return t;
+            }
+            set => Set("BridgeToken", value ?? "");
+        }
+
         private static string Get(string name)
         {
             using (var key = Registry.CurrentUser.OpenSubKey(KeyPath))
