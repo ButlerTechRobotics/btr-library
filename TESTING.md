@@ -1,0 +1,104 @@
+# BTR Library: SOLIDWORKS test checklist (toward 0.4.0)
+
+Work top to bottom: later sections depend on earlier ones (insert must work before mating, mating before the
+auto-assembler). Tick boxes as you go and write what went wrong under any failure. If SOLIDWORKS crashes, grab the
+newest `.log` in `%LOCALAPPDATA%\SolidWorks\CXPD\<session>\`: the `<AD5>` lines show the last API calls.
+
+## 0. Setup
+
+- [ ] Close SOLIDWORKS.
+- [ ] Build: `dotnet build src\BtrLibrary.csproj -c Release`, with no errors.
+- [ ] If the folder moved since the last register, run `scripts\install.bat` as administrator.
+- [ ] Tools > Options > Default Templates has a **part** template set (hardware generation needs it).
+- [ ] Start SOLIDWORKS. Task Pane shows the **BTR** tab. Tools > Add-Ins lists BTR Library.
+
+## 1. Basics (already shipped, re-check)
+
+- [ ] Tree shows Vendor > Category > Part. Search `24t`, `kraken`, `hex bearing`, `1/2` vs `.5` gives sensible hits.
+- [ ] Theme: ⋯ > Theme > Light / Dark / Auto all repaint correctly in the real pane.
+- [ ] ⋯ > Sync downloads missing STEP files (watch for vendor URL failures). Re-sync skips existing files.
+
+## 2. Insert (the crash fix: test this first)
+
+- [ ] New assembly > close the Begin Assembly panel > search `24t` > **Insert**. No crash; the part is at the origin and selected.
+- [ ] The first insert of a STEP part converts it (cached in `_converted`). A second insert of the same part is fast.
+- [ ] Your assembly window stays active the whole time. No other window flashes or takes focus.
+- [ ] Double-click a part, and select + **Enter**: both insert.
+- [ ] Configuration picker: pick a non-default config and insert it. The right config goes in.
+- [ ] Drag from the tree into the graphics area places the part.
+- [ ] In a **part** doc, Insert makes a derived body.
+- [ ] One Ctrl+Z removes the insert.
+
+## 3. 3D preview
+
+- [ ] Selecting a part with no cached mesh shows the thumbnail + **LOAD 3D** (it must NOT build on selection).
+- [ ] LOAD 3D builds it, and the pane stays visible (doesn't auto-hide).
+- [ ] Rotate / pan / zoom / double-click reset work.
+- [ ] Preview an **assembly** (e.g. a motor).
+- [ ] ⋯ > Build 3D previews completes. ⋯ > Export previews for sharing writes files to `manifest/previews`.
+
+## 4. Mate on insert (Geo / Mater)
+
+Make a test plate: a box with a 0.201" hole, a 1.125" hole, and a separate 1/2" hex shaft part. Put both in an assembly.
+
+- [ ] Click a hole's cylindrical face > insert a bearing. It's concentric, and the flange is on the face next to your click.
+- [ ] Click the hole's **edge** instead. Same result.
+- [ ] Ctrl+click 3 holes > Insert. You get 3 mated copies.
+- [ ] Click a round shaft > insert. Concentric only, and it still slides.
+- [ ] Click one hex flat > insert a hex-bore gear. It's centred, turned to match, and slides.
+- [ ] Ctrl+Z undoes the whole insert in one step.
+- [ ] **If parts land offset or rotated:** suspect geometry space (`Geo.ChooseSpace`, part space vs assembly space).
+  Note whether the plate component is moved or rotated from its origin, and test both.
+
+## 5. A-key part search (QuickInsert / Hotkeys)
+
+- [ ] Mouse over the graphics area, press **A**. The popup opens at the cursor.
+- [ ] Type `20t gear`, use ↑ ↓, press Enter. It inserts.
+- [ ] With a hole selected first, the part gets mated.
+- [ ] Pressing A while typing in a sketch, the FeatureManager, or a dialog does NOT open the popup.
+- [ ] ⋯ toggle turns hotkeys off and on.
+
+## 6. Bolts, nuts, spacers (Fasteners / Hardware)
+
+Two plates with lined-up 0.201" (#10) holes, with and without a gap between them.
+
+- [ ] Select the head-side hole, then the far hole, then press A. The top line is a #10-32 screw of a stock length.
+- [ ] Enter inserts the screw + Nylock, mated. With the gap, a spacer is generated to fit.
+- [ ] `_btr-hardware` in the library folder gets the generated parts. A second run reuses them.
+- [ ] Try #8-32 and 1/4-20 holes. Ctrl+click several head holes to do a row.
+
+## 7. Motors (Motors)
+
+A plate with a 2" bolt circle mount (and a 1.375" one).
+
+- [ ] Select the centre hole + one bolt hole > A. The list shows Kraken X60 / Falcon / NEO / Vortex (or X44 for 1.375").
+- [ ] Pick one. It sits on the face, centred, and its bolt holes line up with yours.
+
+## 8. Gears and belts (Gears / Belts)
+
+Two parallel 1/2" hex shafts at a known centre distance (e.g. 1.5" = 60 teeth total for 20DP).
+
+- [ ] Click a flat on each > A. The gear pairs listed add up to 40 × C.
+- [ ] Pick one. Both mount hex-mated and coplanar, and they still slide together.
+- [ ] Belt lines appear (e.g. 24T+24T HTD5). Picking one adds pulleys + a generated belt around their flanges.
+- [ ] Check the belt part isn't fighting its mates (no over-defined or red mates after rebuild).
+
+## 9. Auto-assembler (Shift+A)
+
+A two-plate gearbox: matching bearing holes, a motor mount, bolt holes through both plates, plates apart by a gap.
+
+- [ ] **Shift+A** shows a plan card: motor, bearings, hex shaft, gear/belt line, screws + spacers.
+- [ ] Untick something > Enter. It builds everything else, mated.
+- [ ] One Ctrl+Z undoes the whole build.
+- [ ] Shafts are flush with both plates' outer faces. Bearings are on the outer faces.
+- [ ] Library parts already in the assembly are skipped (not treated as plates).
+
+## 10. Release
+
+- [ ] Bump `<Version>` in `src\BtrLibrary.csproj` to 0.4.0.
+- [ ] `scripts\release.ps1` builds the installer. Install it on a clean PC (or uninstall the dev registration first) and repeat §2.
+- [ ] `scripts\release.ps1 -Publish` (with the AydenLo17 gh account). The old version shows "Update available".
+
+## Notes / failures
+
+(write here as you test)
