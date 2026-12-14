@@ -56,6 +56,13 @@ namespace BtrLibrary
             set => Set("AutoSync", value ? "1" : "0");
         }
 
+        /// <summary>A = part search, Shift+A = auto-assemble, in an assembly's graphics area.</summary>
+        public static bool Hotkeys
+        {
+            get => Get("Hotkeys") != "0";
+            set => Set("Hotkeys", value ? "1" : "0");
+        }
+
         private static string Get(string name)
         {
             using (var key = Registry.CurrentUser.OpenSubKey(KeyPath))

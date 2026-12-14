@@ -24,6 +24,7 @@ namespace BtrLibrary
         private ISldWorks _app;
         private TaskpaneView _view;
         private LibraryPane _pane;
+        private Hotkeys _keys;
 
         public bool ConnectToSW(object ThisSW, int Cookie)
         {
@@ -37,6 +38,13 @@ namespace BtrLibrary
                 _pane.ReShow = () => _view?.ShowView();
                 _pane.CreateControl();
                 _view.DisplayWindowFromHandlex64(_pane.Handle.ToInt64());
+
+                var pane = _pane;
+                _keys = new Hotkeys(_app, act => pane.BeginInvoke(act))
+                {
+                    Search = () => pane.QuickSearch(),
+                    AutoAssemble = () => pane.AutoAssemble(),
+                };
             }
             catch (Exception ex)
             {
@@ -48,6 +56,8 @@ namespace BtrLibrary
 
         public bool DisconnectFromSW()
         {
+            _keys?.Dispose();
+            _keys = null;
             try { _view?.DeleteView(); } catch { /* SOLIDWORKS is shutting down */ }
             _pane?.Dispose();
             if (_view != null) Marshal.ReleaseComObject(_view);

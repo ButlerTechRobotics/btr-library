@@ -16,6 +16,16 @@ src/
   LibraryIndex.cs     Scans library folder: Vendor\Category[\Sub]\Part.(SLDPRT|SLDASM|STEP) + optional .meta/.png sidecars
   LibrarySync.cs      Downloads parts listed in library.json from vendors into the library folder (skips existing)
   Inserter.cs         SOLIDWORKS API: STEP→native conversion (cached in _converted), insert into assembly / part
+  Geo.cs              Assembly-space geometry: Round/Flat/Hex from components and from the selection (Space = comp transform)
+  Mater.cs            Mates: into a hole (concentric + shoulder), onto a shaft, hex-on-hex (2 flat coincidents), bore on axis
+  Hardware.cs         ScrewSize table; generates SHCS / Nylock / spacer / hex shaft parts into <library>\_btr-hardware
+  Fasteners.cs        Bolt plan from head hole(s) + far hole/face: grip → stock length, nut, gap spacer
+  Motors.cs           MotorKind table (bolt circles); mount = centre hole + bolt hole; mates motor by finding its ring
+  QuickInsert.cs      A-key popup (search + context lines from the selection) and Search.Norm (1/2 = .5 = 0.500)
+  AutoAssembler.cs    Shift+A: scans plate holes → plan card (motors, bearings, hex shafts, screws) → build in one undo
+  Gears.cs            20DP gear families by bore (hex/SplineXS/Falcon/8mm key), C-C pair finder, build (hex mates + coplanar)
+  Belts.cs            Pulley catalogue (HTD5/GT2, width, bore), exact belt length/C-C math, options, build (pulleys + generated belt)
+  Hotkeys.cs          WH_KEYBOARD thread hook on SW's UI thread; acts only when the assembly graphics view has focus
   Preview3D.cs        3D preview: Mesh, MeshCache (%LOCALAPPDATA%\BtrLibrary\Previews), ModelViewer (software z-buffer renderer)
   Support.cs          Settings (HKCU\Software\BtrLibrary), thumbnails, natural sort, icons, embedded assets
   Assets/             brand_10/15/20.png, icon_*.png, Fonts/*.ttf (Barlow, SIL OFL). Embedded with LogicalName = file name.
@@ -94,7 +104,41 @@ two monitors (144 and 96 DPI), Avast installed.
 - Not yet verified on real hardware: STEP sync download, STEP conversion, drag-and-drop into graphics area,
   insert-into-part, dark mode in the real task pane.
 
+## FRCShaper-style tools (added 2026-12-07, NOT yet tested in SOLIDWORKS)
+
+Modelled on frcshaper.org's guides (auto-assembler, part search, bolts, motors). Builds clean; all of it is untested
+against the real API, so expect to debug these first:
+- **Geometry space.** Assumed: IFace2 geometry (from a component's part doc, or from an assembly-context selection)
+  is in the component's part space → moved with comp.Transform2 (Space). Geo.ChooseSpace checks the click point
+  against both spaces and keeps the one that lies on the face. If mates land in odd places, check this first.
+- **Assembly-context entities.** Part faces → comp.GetCorresponding(face). Selected entities used as-is. Pointers are
+  live (no persist refs); if a mate fails after earlier mates in the same run, try refreshing them.
+- Mates via CreateMateData/CreateMate (concentric, coincident, parallel). Hex = two ANTI_ALIGNED flat coincidents
+  (sits in a corner of the clearance, ~0.1 mm off centre). Hole vs shaft = inner/outer loop of the adjacent flat.
+- Hardware is generated with FeatureExtrusion2 on the first RefPlane (Front) of the default part template, in a
+  hidden NewDocument. Needs a default part template set in Tools > Options.
+- Hotkeys swallow A / Shift+A only when GetFocus() is the active assembly's ModelView HWND (or a child) and no
+  sketch is open. Toggle: Settings.Hotkeys (⋯ menu).
+- Auto-assembler skips components whose path is in the library folder; "outer" face = the hole end facing away
+  from the centroid of all holes. Shafts are flush with both plates' outer faces. Not done (FRCShaper has them):
+  sprockets/chain, folders, previews, motor flip, bolt length editing, standoffs, tapped holes.
+- **Gears** (Gears.cs): pairs where CdTeeth1 + CdTeeth2 = 40·C ± 0.15 (CdTeeth = "Nt Center Distance" from the
+  description, else N). Families prefer Aluminum, then plain over pocketed/MotionX, wide over thin. Auto-assembler
+  pairs every two parallel motor/shaft axes 0.4–8" apart (never motor-motor); driving side = motor, else the shaft
+  nearer a motor; default = smallest gear on the driving side. Gears are hex-mated (pinions: concentric to the
+  mount's middle hole) and coplanar via their furthest-along-axis faces; NOT positioned axially, NOT tooth-phased,
+  no gear mate. Coincidental distances can produce extra gear lines — the user unticks them.
+- **Belts** (Belts.cs): L = 2C·cosφ + π(r1+r2) + 2φ(r2−r1), sinφ = (r2−r1)/C, pitch r = N·p/2π (HTD5 p=5, GT2 p=3 mm);
+  C for a length by bisection (verified: 24T+24T HTD5 60T → 90.000 mm). Stock = multiples of 5 teeth (assumption —
+  check the team's vendors); accept measured C − belt C in [−0.005", +0.020"]. 9 mm if any fits, else 15 mm. Belt
+  part = Hardware.Belt: two nested arc+tangent loops (pitch −0.57/+1.0 mm HTD5, −0.38/+0.8 GT2) extruded to width, made
+  at the MEASURED C so two concentric mates (belt inner arcs ↔ pulleys' biggest convex round = flange) don't fight;
+  then flush with pulley A's outer face. PlacePair re-collects geometry after EditRebuild3 (mates move parts, and
+  CompGeo is a snapshot). Auto-assembler: PairJob (gears or belt) with Choices/Builders; belt unticked where gears fit.
+
 ## Ideas queued
+
+Next for the FRCShaper tools: sprockets + generated chain, toothed belts, split 15 mm pulleys, tooth phasing / gear mates, gears from a layout sketch, belts/chain C-C, motor planetaries, config pills in the A popup.
 
 FRC generators (box tube with 0.5" hole pattern, hex shaft, belt/chain C-C calculator), favorites/recents,
 more vendors (REV, Thrifty Bot, Swyft, AndyMark, hardware).

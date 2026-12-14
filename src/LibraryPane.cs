@@ -132,6 +132,12 @@ namespace BtrLibrary
                 theme.DropDownItems.Add(item);
             }
             UpdateThemeChecks(theme);
+            var keys = new ToolStripMenuItem("Shortcuts: A = part search, Shift+A = auto-assemble") { CheckOnClick = true, Checked = Settings.Hotkeys };
+            keys.CheckedChanged += (s, e) => Settings.Hotkeys = keys.Checked;
+            _menu.Items.Add("Part search…   (A)", null, (s, e) => QuickSearch());
+            _menu.Items.Add("Auto-assemble…   (Shift+A)", null, (s, e) => AutoAssemble());
+            _menu.Items.Add(keys);
+            _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add("Choose library folder…", null, (s, e) => ChooseRoot());
             _menu.Items.Add("Set parts list URL…", null, (s, e) => ChooseManifestUrl());
             _menu.Items.Add("Build 3D previews", null, (s, e) => BuildAllPreviews());
@@ -795,6 +801,18 @@ namespace BtrLibrary
             var item = Selected;
             if (item == null) return;
             Run(() => SetStatus(Inserter.Insert(_app, item, CurrentConfig)));
+        }
+
+        /// <summary>The A key: search box at the cursor (see QuickInsert).</summary>
+        public void QuickSearch() => Run(() => QuickInsert.Open(_app, _items, Report));
+
+        /// <summary>Shift+A: plan and build bearings, shafts, motors and screws from the plates' holes.</summary>
+        public void AutoAssemble() => Run(() => AutoAssembler.Run(_app, _items, Report));
+
+        private void Report(string text, bool bad)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            SetStatus(text, bad);
         }
 
         /// <summary>Dragging a file into the SOLIDWORKS graphics area inserts it with interactive placement,
