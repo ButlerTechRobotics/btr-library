@@ -104,18 +104,42 @@ namespace BtrLibrary
             // A Kraken (and others) has screw holes on the same circle at BOTH ends, so the ring can include rear holes.
             // The mounting face is the shaft end: find the shaft (thinnest round on the centre axis) and keep only the
             // holes on its side of the motor.
-            double[] shaftDir = null;
+            // Middle of the housing: the biggest round on the centre axis (the motor's can).
+            var coaxial = g.Rounds.Where(r => !r.Concave && r.Mid != null && r.Parallel(center) && center.AxisDistance(r.O) < 0.0005).ToList();
+            var can = coaxial.OrderByDescending(r => r.R).FirstOrDefault();
             var mids = g.Rounds.Where(r => r.Mid != null).Select(r => r.Mid).ToList();
-            var bodyMid = mids.Count == 0 ? center.O
-                : new[] { mids.Average(m => m[0]), mids.Average(m => m[1]), mids.Average(m => m[2]) };
-            var shaft = g.Rounds.Where(r => !r.Concave && r.R < 0.006 && r.Mid != null && r.Parallel(center)
-                                            && center.AxisDistance(r.O) < 0.0005)
-                                .OrderBy(r => r.R).FirstOrDefault();
-            if (shaft != null)
+            var bodyMid = can?.Mid ?? (mids.Count == 0 ? center.O
+                : new[] { mids.Average(m => m[0]), mids.Average(m => m[1]), mids.Average(m => m[2]) });
+
+            // Shaft end, first choice: the end the motor reaches furthest past the middle of its can. The shaft sticks
+            // out an inch or more; the back has at most a cap. (Spline shafts often have no plain round faces, so
+            // "the thinnest round on the axis" found the back of a Kraken.) Uses the component's box, which lines up
+            // with the motor's axis for vendor models inserted square.
+            double[] shaftDir = null;
+            string how = null;
+            if (motor.GetBox(false, false) is double[] box && box.Length >= 6)
+                for (int k = 0; k < 3; k++)
+                {
+                    if (Math.Abs(center.A[k]) < 0.99) continue;
+                    double ahead = box[k + 3] - bodyMid[k], behind = bodyMid[k] - box[k];
+                    if (Math.Abs(ahead - behind) > 0.1 * In)
+                    {
+                        bool plus = ahead > behind;                       // shaft toward +axis k
+                        shaftDir = (center.A[k] > 0) == plus ? center.A : V.Neg(center.A);
+                        how = $"box: reaches {ahead / In:0.00}\" / {behind / In:0.00}\" either side of the can's middle";
+                    }
+                }
+            // Second choice: the thinnest round on the axis.
+            if (shaftDir == null)
             {
-                double along = V.Dot(V.Sub(shaft.Mid, bodyMid), center.A);
-                if (Math.Abs(along) > 0.002) shaftDir = along > 0 ? center.A : V.Neg(center.A);
+                var shaft = coaxial.Where(r => r.R < 0.006).OrderBy(r => r.R).FirstOrDefault();
+                if (shaft != null)
+                {
+                    double along = V.Dot(V.Sub(shaft.Mid, bodyMid), center.A);
+                    if (Math.Abs(along) > 0.002) { shaftDir = along > 0 ? center.A : V.Neg(center.A); how = "thinnest round on the axis"; }
+                }
             }
+            MateLog.Write("motor shaft end: " + (how ?? "not found"));
             if (shaftDir != null)
             {
                 var front = ringHoles.Where(h => h.Mid != null && V.Dot(V.Sub(h.Mid, bodyMid), shaftDir) > 0).ToList();
@@ -132,7 +156,6 @@ namespace BtrLibrary
                     double tpos = shaftDir != null ? V.Dot(e.P, shaftDir) : 0;
                     if (motorFace == null || tpos > bestT) { bestT = tpos; motorFace = e; }
                 }
-            if (shaftDir == null) MateLog.Write("motor: couldn't find its shaft, so the mounting face is a guess");
 
             if (!Mater.Concentric(doc, m.Center.Ctx, center.Ctx)) return "the centre mate failed";
             if (motorFace != null && m.Face != null
