@@ -86,118 +86,187 @@ namespace BtrLibrary
         /// <summary>Mates an inserted motor onto the mount. Null on success, else why not.</summary>
         public static string Mate(ISldWorks app, IModelDoc2 doc, IComponent2 motor, MotorMount m)
         {
-            var g = Geo.Collect(app, motor);
-            double ring = m.CircleIn * In / 2;
+            if (m.Face == null) return "no plate face to mount the motor on";
+            var plan = Plan(app, motor, m.CircleIn, m.Center.R);
+            foreach (var line in plan.Log) MateLog.Write(line);
+            if (plan.Error != null) return plan.Error;
 
-            // Motor's bolt holes: small round holes. Its centre: any round face whose axis has 2+ of them at the ring.
-            var holes = g.Rounds.Where(r => r.Concave && r.R < 0.0035).ToList();
-            Round center = null; int bestCount = 1; List<Round> ringHoles = null;
-            foreach (var c in g.Rounds)
-            {
-                if (c.R < 0.002) continue;
-                var on = holes.Where(h => h.Parallel(c) && Math.Abs(h.AxisDistance(c.O) - ring) < 0.0006).ToList();
-                if (on.Count > bestCount || on.Count == bestCount && center != null && !c.Concave && c.R > center.R)
-                { bestCount = on.Count; center = c; ringHoles = on; }
-            }
-            if (center == null) return $"couldn't find the motor's {m.CircleIn:0.###}\" bolt circle";
-
-            // Which end is the front can't be told reliably from vendor geometry (Krakens have bolt holes on the same
-            // circle at both ends, spline shafts have no plain round faces, caps and rings fool "biggest/thinnest
-            // round" rules). So: try each flat the bolt holes end on, and keep the one that puts the motor's BODY on
-            // the motor side of the plate with only its shaft poking through.
-            var cands = new List<Flat>();
-            foreach (var h in ringHoles)
-                foreach (var e in h.Ends)
-                {
-                    if (Math.Abs(V.Dot(e.N, center.A)) < 0.99) continue;
-                    if (cands.Any(c => V.Dot(c.N, e.N) > 0.99 && Math.Abs(V.Dot(V.Sub(c.P, e.P), e.N)) < 0.0005)) continue;
-                    cands.Add(e);
-                }
-            if (cands.Count == 0 || m.Face == null) return "couldn't find the motor's mounting face";
-            cands = Rank(motor, center, cands, m.Center.R);
-            MateLog.Write($"motor: {ringHoles.Count} bolt hole(s) on the {m.CircleIn:0.###}\" circle, {cands.Count} candidate face(s)");
-
-            if (!Mater.Concentric(doc, m.Center.Ctx, center.Ctx)) return "the centre mate failed";
-
-            Flat chosen = null; double bestScore = double.MinValue; int bestIdx = -1;
-            for (int i = 0; i < cands.Count; i++)
-            {
-                var mate = Mater.CoincidentMate(doc, m.Face.Ctx, cands[i].Ctx, swMateAlign_e.swMateAlignANTI_ALIGNED);
-                if (mate == null) continue;
-                doc.EditRebuild3();
-                Reach(motor, m.Face, out double outside, out double inside);
-                // Right: body (~4") outside, shaft (0.3"-2") inside. Score = body outside minus anything inside.
-                bool good = outside > inside && inside > 0.1 * In && inside < 2.5 * In;
-                double score = outside - inside + (good ? 1 : 0);
-                MateLog.Write($"motor face {i + 1}: {outside / In:0.00}\" outside the plate, {inside / In:0.00}\" inside{(good ? " - right" : "")}");
-                if (good) { chosen = cands[i]; bestIdx = i; break; }
-                if (score > bestScore) { bestScore = score; bestIdx = i; }
-                Mater.Delete(doc, mate);
-            }
-            if (chosen == null)
-            {
-                if (bestIdx < 0) return "centred, but the face mate failed";
-                chosen = cands[bestIdx];
-                if (Mater.CoincidentMate(doc, m.Face.Ctx, chosen.Ctx, swMateAlign_e.swMateAlignANTI_ALIGNED) == null)
-                    return "centred, but the face mate failed";
-                MateLog.Write($"motor: no face looked right, kept face {bestIdx + 1}");
-            }
-
-            // Line the bolt holes up, using a hole that ends on the chosen face.
-            var bolt = ringHoles.FirstOrDefault(h => h.Ends.Any(e => V.Dot(e.N, chosen.N) > 0.99
-                                                     && Math.Abs(V.Dot(V.Sub(e.P, chosen.P), chosen.N)) < 0.0005)) ?? ringHoles[0];
-            if (!Mater.Concentric(doc, m.BoltHole.Ctx, bolt.Ctx))
+            if (!Mater.Concentric(doc, m.Center.Ctx, plan.Center.Ctx)) return "the centre mate failed";
+            // Plate face normal points out toward the motor, the motor's front face normal points out along the shaft:
+            // opposite, so the body sits outside and the shaft goes in.
+            if (!Mater.Coincident(doc, m.Face.Ctx, plan.Face.Ctx, swMateAlign_e.swMateAlignANTI_ALIGNED))
+                return "centred, but the face mate failed";
+            doc.EditRebuild3();
+            Reach(motor, m.Face, out double outside, out double inside);
+            MateLog.Write($"motor placed: {outside / In:0.00}\" outside the plate, {inside / In:0.00}\" through it");
+            if (!Mater.Concentric(doc, m.BoltHole.Ctx, plan.Bolt.Ctx))
                 return "on, but its bolt holes aren't lined up (turn it by hand)";
             return null;
         }
 
-        /// <summary>
-        /// Orders mounting-face candidates from the part's own geometry: what sticks out past a face (on its outward
-        /// side) has to fit through the plate's middle hole, and of those the face with the MOST sticking out wins:
-        /// the shaft (~1") beats a rear cap (~0.25"), and a face inside the body loses because the can crosses it.
-        /// Works in part space on face boxes, so it needs the motor's axis along a part axis (vendor models are);
-        /// otherwise the order is left alone and the reach check alone decides.
-        /// </summary>
-        private static List<Flat> Rank(IComponent2 motor, Round center, List<Flat> cands, double holeR)
+        internal sealed class MountPlan
         {
-            try
+            public Round Center, Bolt;
+            public Flat Face;
+            public string Error;
+            public List<string> Log = new List<string>();
+        }
+
+        /// <summary>
+        /// Works out how a motor mounts, without mating anything (so it can be tested against a live model).
+        /// Bolt pattern: bolt-sized cylinders (#4 to 1/4", holes OR pins: WCP's Kraken has its tapped holes filled with
+        /// solid thread cylinders) on the bolt circle. Mounting face candidates: flats square to the axis just past
+        /// either end of those (a chamfer can sit between hole and face), facing away from them. The winner: what
+        /// sticks out past the face must fit the plate's middle hole, and the face with the most sticking out wins
+        /// (the shaft, not a rear cap; a face inside the body loses because the can crosses it).
+        /// </summary>
+        internal static MountPlan Plan(ISldWorks app, IComponent2 motor, double circleIn, double plateHoleR)
+        {
+            var plan = new MountPlan();
+            var g = Geo.Collect(app, motor);
+            double ring = circleIn * In / 2;
+
+            var bolts = g.Rounds.Where(r => r.R >= 0.0015 && r.R <= 0.0035).ToList();
+            Round center = null; List<Round> ringBolts = null; int bestCount = 1;
+            foreach (var c in g.Rounds)
             {
-                if (!(center.Face?.GetSurface() is ISurface cs) || !cs.IsCylinder()) return cands;
-                var cp = (double[])cs.CylinderParams;              // origin xyz, axis xyz, radius (part space)
-                int k = -1;
-                for (int i = 0; i < 3; i++) if (Math.Abs(cp[3 + i]) > 0.99) k = i;
-                if (k < 0) { MateLog.Write("motor: axis isn't along a part axis, can't rank faces"); return cands; }
-                int u = (k + 1) % 3, w = (k + 2) % 3;
-
-                var boxes = new List<double[]>();
-                if (motor.GetModelDoc2() is IPartDoc part && part.GetBodies2((int)swBodyType_e.swSolidBody, true) is object[] bodies)
-                    foreach (IBody2 b in bodies)
-                        foreach (IFace2 f in (object[])b.GetFaces())
-                            if (f.GetBox() is double[] fb) boxes.Add(fb);
-                if (boxes.Count == 0) return cands;
-
-                var scored = new List<Tuple<Flat, double, bool>>();
-                foreach (var c in cands)
-                {
-                    if (!(c.Face?.GetBox() is double[] cb) || !(c.Face.Normal is double[] n)) { scored.Add(Tuple.Create(c, 0.0, false)); continue; }
-                    double plane = (cb[k] + cb[k + 3]) / 2, s = Math.Sign(n[k]);
-                    double stick = 0, rMax = 0;
-                    foreach (var b in boxes)
-                    {
-                        double past = s > 0 ? b[k + 3] - plane : plane - b[k];
-                        if (past < 0.0005) continue;                     // nothing of this face past the plane
-                        stick = Math.Max(stick, past);
-                        double r = Math.Max(Math.Max(Math.Abs(b[u] - cp[u]), Math.Abs(b[u + 3] - cp[u])),
-                                            Math.Max(Math.Abs(b[w] - cp[w]), Math.Abs(b[w + 3] - cp[w])));
-                        rMax = Math.Max(rMax, r);
-                    }
-                    bool fits = stick > 0.1 * In && rMax <= holeR + 0.0005;
-                    MateLog.Write($"motor face at {plane / In:0.00}\" ({(s > 0 ? "+" : "-")}): {stick / In:0.00}\" sticks out, {rMax * 2 / In:0.00}\" wide{(fits ? ", fits the hole" : "")}");
-                    scored.Add(Tuple.Create(c, stick, fits));
-                }
-                return scored.OrderByDescending(t => t.Item3).ThenByDescending(t => t.Item3 ? t.Item2 : 0).Select(t => t.Item1).ToList();
+                if (c.R < 0.002) continue;
+                var on = bolts.Where(h => h.Parallel(c) && Math.Abs(h.AxisDistance(c.O) - ring) < 0.0006).ToList();
+                int n = Distinct(on);
+                if (n > bestCount || n == bestCount && center != null && c.R > center.R)
+                { bestCount = n; center = c; ringBolts = on; }
             }
-            catch (Exception ex) { MateLog.Write("motor: ranking faces failed: " + ex.Message); return cands; }
+            if (center == null) { plan.Error = $"couldn't find the motor's {circleIn:0.###}\" bolt circle"; return plan; }
+            plan.Center = center;
+            var O = center.O; var A = center.A;
+
+            var axes = new Dictionary<string, PartAxis>();
+            PartAxis AxisFor(IComponent2 c)
+            {
+                string key = c.Name2 ?? "";
+                if (!axes.TryGetValue(key, out var pa)) axes[key] = pa = new PartAxis(app, c, O, A);
+                return pa;
+            }
+
+            var spans = ringBolts.Select(h => AxisFor(h.Comp).Span(h.Face)).ToList();
+            plan.Log.Add($"motor: {Distinct(ringBolts)} bolt hole(s) on the {circleIn:0.###}\" circle, " +
+                         string.Join(", ", spans.Select(s => $"{s.T0 / In:0.00}..{s.T1 / In:0.00}\"").Distinct()));
+
+            // Candidate faces: flats square to the axis within 0.1" past an end of a bolt hole, facing away from it,
+            // and big enough to reach the bolt circle.
+            var cands = new List<Tuple<Flat, double, double>>();     // face, position along the axis, normal sign
+            foreach (var f in g.Flats)
+            {
+                double s = V.Dot(f.N, A);
+                if (Math.Abs(s) < 0.99) continue;
+                var fs = AxisFor(f.Comp).Span(f.Face);
+                double tpos = (fs.T0 + fs.T1) / 2;
+                if (fs.R < ring) continue;
+                bool near = spans.Any(b => s > 0 ? tpos >= b.T1 - 0.0005 && tpos - b.T1 <= 0.0025
+                                                 : tpos <= b.T0 + 0.0005 && b.T0 - tpos <= 0.0025);
+                if (!near) continue;
+                if (cands.Any(c => Math.Sign(c.Item3) == Math.Sign(s) && Math.Abs(c.Item2 - tpos) < 0.0005)) continue;
+                cands.Add(Tuple.Create(f, tpos, s));
+            }
+            if (cands.Count == 0) { plan.Error = "couldn't find the motor's mounting face"; return plan; }
+
+            // Every face of the motor, as spans along the axis.
+            var all = new List<Span>();
+            foreach (var pc in Parts(motor))
+                if (pc.GetModelDoc2() is IPartDoc part)
+                    foreach (var bo in Geo.Arr(part.GetBodies2((int)swBodyType_e.swSolidBody, true)))
+                        if (bo is IBody2 body)
+                            foreach (var fo in Geo.Arr(body.GetFaces()))
+                                if (fo is IFace2 face) all.Add(AxisFor(pc).Span(face));
+
+            Tuple<Flat, double, double> best = null; double bestStick = -1;
+            foreach (var c in cands)
+            {
+                double plane = c.Item2, sgn = Math.Sign(c.Item3), stick = 0, wide = 0;
+                foreach (var sp in all)
+                {
+                    double past = sgn > 0 ? sp.T1 - plane : plane - sp.T0;
+                    if (past < 0.0005) continue;
+                    stick = Math.Max(stick, past);
+                    wide = Math.Max(wide, sp.R);
+                }
+                bool fits = stick > 0.1 * In && wide <= plateHoleR + 0.0005;
+                plan.Log.Add($"motor face at {plane / In:0.000}\" facing {(sgn > 0 ? "+" : "-")}: {stick / In:0.00}\" sticks out, " +
+                             $"{wide * 2 / In:0.00}\" wide{(fits ? ", fits the " + (plateHoleR * 2 / In).ToString("0.00") + "\" hole" : "")}");
+                if (fits && stick > bestStick) { bestStick = stick; best = c; }
+            }
+            if (best == null)
+            {
+                plan.Error = $"none of the motor's faces leaves just a shaft through the {plateHoleR * 2 / In:0.00}\" hole " +
+                             "(is the plate's middle hole big enough?)";
+                return plan;
+            }
+            plan.Face = best.Item1;
+
+            // A bolt hole that ends at the chosen face, for lining the pattern up.
+            double bp = best.Item2, bs = Math.Sign(best.Item3);
+            int bi = spans.FindIndex(b => bs > 0 ? Math.Abs(bp - b.T1) <= 0.0025 : Math.Abs(b.T0 - bp) <= 0.0025);
+            plan.Bolt = ringBolts[bi < 0 ? 0 : bi];
+            plan.Log.Add($"motor: mounting face at {bp / In:0.000}\", shaft side {(bs > 0 ? "+" : "-")}");
+            return plan;
+        }
+
+        /// <summary>Number of different holes (split faces of one hole share an axis).</summary>
+        private static int Distinct(List<Round> holes)
+        {
+            var kept = new List<Round>();
+            foreach (var h in holes) if (!kept.Any(k => k.AxisDistance(h.O) < 0.0002)) kept.Add(h);
+            return kept.Count;
+        }
+
+        private static IEnumerable<IComponent2> Parts(IComponent2 c, int depth = 0)
+        {
+            if (depth > 5 || c.IsSuppressed()) yield break;
+            if (c.GetModelDoc2() is IPartDoc) { yield return c; yield break; }
+            foreach (var o in Geo.Arr(c.GetChildren()))
+                if (o is IComponent2 ch) foreach (var p in Parts(ch, depth + 1)) yield return p;
+        }
+
+        internal struct Span { public double T0, T1, R; }
+
+        /// <summary>The motor's axis in one part's own space, to measure that part's faces (boxes) along and around it.</summary>
+        private sealed class PartAxis
+        {
+            private readonly double[] _o, _a;
+            private readonly int _k = -1;
+
+            public PartAxis(ISldWorks app, IComponent2 c, double[] o, double[] a)
+            {
+                var xf = c.Transform2 as MathTransform;
+                var inv = xf?.Inverse() as MathTransform;
+                var s = new Space(app, inv);
+                _o = s.Point(o); _a = V.Norm(s.Dir(a));
+                for (int i = 0; i < 3; i++) if (Math.Abs(_a[i]) > 0.999) _k = i;
+            }
+
+            public Span Span(IFace2 f)
+            {
+                var sp = new Span { T0 = double.MaxValue, T1 = double.MinValue };
+                if (!(f?.GetBox() is double[] b) || b.Length < 6) { sp.T0 = sp.T1 = 0; return sp; }
+                if (_k >= 0)
+                {
+                    int u = (_k + 1) % 3, w = (_k + 2) % 3;
+                    double s0 = (b[_k] - _o[_k]) * Math.Sign(_a[_k]), s1 = (b[_k + 3] - _o[_k]) * Math.Sign(_a[_k]);
+                    sp.T0 = Math.Min(s0, s1); sp.T1 = Math.Max(s0, s1);
+                    sp.R = Math.Max(Math.Max(Math.Abs(b[u] - _o[u]), Math.Abs(b[u + 3] - _o[u])),
+                                    Math.Max(Math.Abs(b[w] - _o[w]), Math.Abs(b[w + 3] - _o[w])));
+                    return sp;
+                }
+                // Axis not along a part axis: box corners (a bit generous on the width).
+                for (int i = 0; i < 8; i++)
+                {
+                    var c = new[] { b[(i & 1) == 0 ? 0 : 3], b[(i & 2) == 0 ? 1 : 4], b[(i & 4) == 0 ? 2 : 5] };
+                    double t = V.Dot(V.Sub(c, _o), _a);
+                    sp.T0 = Math.Min(sp.T0, t); sp.T1 = Math.Max(sp.T1, t);
+                    sp.R = Math.Max(sp.R, V.DistToAxis(c, _o, _a));
+                }
+                return sp;
+            }
         }
 
         /// <summary>How far the component reaches past the plate face, on the face's side (outside) and through it

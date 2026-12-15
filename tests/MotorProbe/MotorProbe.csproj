@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Checks Motors.Plan/Mate against a live model. With the two-plate test gearbox (tests/TestGearbox) open in SOLIDWORKS
+    and a Kraken in it: adds a second copy, mates it with the real code, prints where its shaft tip / front / rear land
+    relative to Plate A and each mate's error state, then deletes the copy. Build src first (Release).
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <SwApiDir>C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS\api\redist</SwApiDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="SolidWorks.Interop.sldworks"><HintPath>$(SwApiDir)\SolidWorks.Interop.sldworks.dll</HintPath><Private>true</Private></Reference>
+    <Reference Include="SolidWorks.Interop.swconst"><HintPath>$(SwApiDir)\SolidWorks.Interop.swconst.dll</HintPath><Private>true</Private></Reference>
+  </ItemGroup>
+  <ItemGroup><Reference Include="BtrLibrary"><HintPath>..\..\src\bin\Release\net48\BtrLibrary.dll</HintPath></Reference></ItemGroup>
+</Project>

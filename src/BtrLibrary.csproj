@@ -30,6 +30,7 @@
     <Reference Include="System.Web.Extensions" />
     <!-- Lets tests\BridgeTest (the bridge without SOLIDWORKS) reach internal types. -->
     <InternalsVisibleTo Include="BridgeTest" />
+    <InternalsVisibleTo Include="MotorProbe" />
 
     <!-- BTR theme: logo/brand strip, tab icons, Barlow fonts (SIL Open Font License). -->
     <EmbeddedResource Include="Assets\*.png;Assets\Fonts\*.ttf" LogicalName="%(Filename)%(Extension)" />
