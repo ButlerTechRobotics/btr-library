@@ -100,32 +100,110 @@ namespace BtrLibrary
 
         // ---------------------------------------------------------------- mate primitives
 
-        public static bool Concentric(IModelDoc2 doc, object a, object b, bool lockRotation = false)
+        public static bool Concentric(IModelDoc2 doc, object a, object b, bool lockRotation = false) =>
+            Make(doc, swMateType_e.swMateCONCENTRIC, a, b, swMateAlign_e.swMateAlignCLOSEST, lockRotation);
+
+        public static bool Coincident(IModelDoc2 doc, object a, object b, swMateAlign_e align) =>
+            Make(doc, swMateType_e.swMateCOINCIDENT, a, b, align, false);
+
+        public static bool Parallel(IModelDoc2 doc, object a, object b) =>
+            Make(doc, swMateType_e.swMatePARALLEL, a, b, swMateAlign_e.swMateAlignCLOSEST, false);
+
+        /// <summary>
+        /// CreateMate with feature data first; if SOLIDWORKS returns nothing, select both entities and try the classic
+        /// AddMate5, which at least says why (swAddMateError_e). Every failure goes to mates.log (⋯ › Show mate log).
+        /// </summary>
+        private static bool Make(IModelDoc2 doc, swMateType_e type, object a, object b, swMateAlign_e align, bool lockRotation)
         {
+            string name = type.ToString().Replace("swMate", "").ToLowerInvariant();
+            if (a == null || b == null)
+            {
+                MateLog.Write($"{name}: missing entity ({Describe(a)} / {Describe(b)})");
+                return false;
+            }
             var assy = (IAssemblyDoc)doc;
-            var d = (IConcentricMateFeatureData)assy.CreateMateData((int)swMateType_e.swMateCONCENTRIC);
-            d.EntitiesToMate = new[] { a, b };
-            d.MateAlignment = (int)swMateAlign_e.swMateAlignCLOSEST;
-            d.LockRotation = lockRotation;
-            return assy.CreateMate(d) != null;
+
+            string first;
+            try
+            {
+                object d = assy.CreateMateData((int)type);
+                var ents = new[] { a, b };
+                switch (d)
+                {
+                    case IConcentricMateFeatureData c:
+                        c.EntitiesToMate = ents; c.MateAlignment = (int)align; c.LockRotation = lockRotation; break;
+                    case ICoincidentMateFeatureData co:
+                        co.EntitiesToMate = ents; co.MateAlignment = (int)align; break;
+                    case IParallelMateFeatureData p:
+                        p.EntitiesToMate = ents; p.MateAlignment = (int)align; break;
+                }
+                if (d != null && assy.CreateMate(d) != null) return true;
+                first = d == null ? "CreateMateData returned null" : "CreateMate returned null";
+            }
+            catch (Exception ex) { first = "CreateMate threw " + ex.Message; }
+
+            try
+            {
+                doc.ClearSelection2(true);
+                var sm = (ISelectionMgr)doc.SelectionManager;
+                var sd = sm.CreateSelectData();
+                sd.Mark = 1;
+                bool s1 = a is IEntity ea && ea.Select4(true, sd);
+                bool s2 = b is IEntity eb && eb.Select4(true, sd);
+                int err = 0;
+                var mate = assy.AddMate5((int)type, (int)align, false, 0, 0, 0, 1, 1, 0, 0, 0, false, lockRotation,
+                                         0, out err);
+                doc.ClearSelection2(true);
+                if (mate != null)
+                {
+                    MateLog.Write($"{name}: {first}; AddMate5 worked");
+                    return true;
+                }
+                MateLog.Write($"{name} FAILED: {first}; AddMate5 {(swAddMateError_e)err}; selected {s1}/{s2}; " +
+                              $"{Describe(a)} / {Describe(b)}; align {align}");
+            }
+            catch (Exception ex)
+            {
+                MateLog.Write($"{name} FAILED: {first}; AddMate5 threw {ex.Message}; {Describe(a)} / {Describe(b)}");
+            }
+            return false;
         }
 
-        public static bool Coincident(IModelDoc2 doc, object a, object b, swMateAlign_e align)
+        /// <summary>What an entity is and whether it's in the assembly's context (has a component) or only the part's.</summary>
+        private static string Describe(object o)
         {
-            var assy = (IAssemblyDoc)doc;
-            var d = (ICoincidentMateFeatureData)assy.CreateMateData((int)swMateType_e.swMateCOINCIDENT);
-            d.EntitiesToMate = new[] { a, b };
-            d.MateAlignment = (int)align;
-            return assy.CreateMate(d) != null;
+            if (o == null) return "null";
+            try
+            {
+                string kind = o is IFace2 f ? (Geo.IsCylinder(f) ? "cyl face" : Geo.IsPlane(f) ? "flat face" : "face")
+                            : o is IEdge ? "edge" : o.GetType().Name;
+                var comp = (o as IEntity)?.GetComponent() as IComponent2;
+                return kind + (comp != null ? " on " + comp.Name2 : " (part space, no component)");
+            }
+            catch (Exception ex) { return "? (" + ex.Message + ")"; }
         }
+    }
 
-        public static bool Parallel(IModelDoc2 doc, object a, object b)
+    /// <summary>Mate diagnostics at %LOCALAPPDATA%\BtrLibrary\mates.log (last ~1 MB).</summary>
+    internal static class MateLog
+    {
+        private static readonly object Gate = new object();
+        public static string PathName => System.IO.Path.Combine(
+            System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "BtrLibrary", "mates.log");
+
+        public static void Write(string line)
         {
-            var assy = (IAssemblyDoc)doc;
-            var d = (IParallelMateFeatureData)assy.CreateMateData((int)swMateType_e.swMatePARALLEL);
-            d.EntitiesToMate = new[] { a, b };
-            d.MateAlignment = (int)swMateAlign_e.swMateAlignCLOSEST;
-            return assy.CreateMate(d) != null;
+            try
+            {
+                lock (Gate)
+                {
+                    System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(PathName));
+                    var fi = new System.IO.FileInfo(PathName);
+                    if (fi.Exists && fi.Length > 1024 * 1024) System.IO.File.Delete(PathName);
+                    System.IO.File.AppendAllText(PathName, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ") + line + "\r\n");
+                }
+            }
+            catch { }
         }
     }
 }

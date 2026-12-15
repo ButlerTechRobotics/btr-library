@@ -15,7 +15,9 @@ namespace BtrLibrary
     {
         public IComponent2 Comp;
         public IFace2 Face;
-        public object Ctx;
+        private EntRef _ctx;
+        /// <summary>The assembly-context entity, looked up fresh from its persistent ID each time (see EntRef).</summary>
+        public object Ctx { get => _ctx?.Get(); set => _ctx = EntRef.Make(value); }
         public double[] P, N;
     }
 
@@ -24,7 +26,9 @@ namespace BtrLibrary
     {
         public IComponent2 Comp;
         public IFace2 Face;
-        public object Ctx;
+        private EntRef _ctx;
+        /// <summary>The assembly-context entity, looked up fresh from its persistent ID each time (see EntRef).</summary>
+        public object Ctx { get => _ctx?.Get(); set => _ctx = EntRef.Make(value); }
         public double[] O, A;          // a point on the axis, unit axis
         public double R;
         public bool Concave;
@@ -55,6 +59,48 @@ namespace BtrLibrary
         /// <summary>Perpendicular distance between this axis and another parallel axis.</summary>
         public double AxisDistance(double[] p) => V.DistToAxis(p, O, A);
         public bool Parallel(Round o) => Math.Abs(V.Dot(A, o.A)) > 0.9995;
+    }
+
+    /// <summary>
+    /// An assembly-context entity that survives changes to the assembly. Raw face pointers go stale once components
+    /// are added (the auto-assembler plans, shows its card, adds parts, and only then mates), and a mate on a stale
+    /// face silently fails. So keep the persistent ID from the assembly and look the face up again on every use,
+    /// falling back to the original pointer if SOLIDWORKS won't give an ID.
+    /// </summary>
+    internal sealed class EntRef
+    {
+        /// <summary>The assembly the geometry is being read from. Set by Geo.Collect / Geo.ReadSelection (UI thread only).</summary>
+        public static IModelDoc2 Doc;
+
+        private readonly object _live;
+        private readonly object _id;
+        private readonly IModelDoc2 _doc;
+
+        private EntRef(object live, object id, IModelDoc2 doc) { _live = live; _id = id; _doc = doc; }
+
+        public static EntRef Make(object entity)
+        {
+            if (entity == null) return null;
+            object id = null;
+            var doc = Doc;
+            try { if (doc != null) id = doc.Extension.GetPersistReference3(entity); } catch { }
+            return new EntRef(entity, id, doc);
+        }
+
+        public object Get()
+        {
+            if (_id != null && _doc != null)
+            {
+                try
+                {
+                    int err = 0;
+                    var o = _doc.Extension.GetObjectByPersistReference3(_id, out err);
+                    if (o != null && err == (int)swPersistReferencedObjectStates_e.swPersistReferencedObject_Ok) return o;
+                }
+                catch { }
+            }
+            return _live;
+        }
     }
 
     /// <summary>A hex shaft or hex bore, found from its flat faces.</summary>
@@ -97,6 +143,7 @@ namespace BtrLibrary
         public static CompGeo Collect(ISldWorks app, IComponent2 comp)
         {
             var g = new CompGeo { Comp = comp };
+            EntRef.Doc = app.ActiveDoc as IModelDoc2;
             ResolveFully(comp);
             Collect(app, comp, g, 0);
             return g;
@@ -184,6 +231,7 @@ namespace BtrLibrary
         public static List<Sel> ReadSelection(ISldWorks app, IModelDoc2 doc)
         {
             var list = new List<Sel>();
+            EntRef.Doc = doc;
             if (!(doc.SelectionManager is ISelectionMgr sm)) return list;
             int n = sm.GetSelectedObjectCount2(-1);
             for (int i = 1; i <= n; i++)

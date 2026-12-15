@@ -318,9 +318,11 @@ namespace BtrLibrary
                 catch (Exception ex) { problems.Add(ex.Message); }
             }
 
+            MateLog.Write($"auto-assemble: {done}/{jobs.Count} done, {added.Count} part(s) added" +
+                          (problems.Count == 0 ? "" : "; problems: " + string.Join(" | ", problems)));
             return problems.Count == 0
                 ? $"Auto-assembled {done} item(s), all mated. Ctrl+Z undoes it."
-                : $"Auto-assembled {done}/{jobs.Count}; {problems.Count} need a look ({problems[0]}).";
+                : $"Auto-assembled {done}/{jobs.Count}; {problems.Count} need a look ({problems[0]}). Details: ⋯ › Show mate log.";
         }
 
         // ---------------------------------------------------------------- plan card

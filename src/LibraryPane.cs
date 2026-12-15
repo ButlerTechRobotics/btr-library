@@ -136,6 +136,11 @@ namespace BtrLibrary
             keys.CheckedChanged += (s, e) => Settings.Hotkeys = keys.Checked;
             _menu.Items.Add("Part search…   (A)", null, (s, e) => QuickSearch());
             _menu.Items.Add("Auto-assemble…   (Shift+A)", null, (s, e) => AutoAssemble());
+            _menu.Items.Add("Show mate log", null, (s, e) =>
+            {
+                if (System.IO.File.Exists(MateLog.PathName)) System.Diagnostics.Process.Start("notepad.exe", "\"" + MateLog.PathName + "\"");
+                else SetStatus("No mate log yet: nothing has failed to mate.");
+            });
             _menu.Items.Add(keys);
             _menu.Items.Add(BuildBridgeMenu());
             _menu.Items.Add(new ToolStripSeparator());
