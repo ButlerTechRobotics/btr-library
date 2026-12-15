@@ -226,8 +226,12 @@ namespace BtrLibrary
             }
             else
             {
+                // Hidden: opening it in a visible window crashed SOLIDWORKS 2026 every time (access violation in
+                // OpenDoc6, 2026-12-15), while a hidden open works. Adding a configuration isn't sketching, so the
+                // hidden-sketch crash doesn't apply.
                 int oe = 0, ow = 0;
-                doc = app.OpenDoc6(path, (int)swDocumentTypes_e.swDocPART, (int)swOpenDocOptions_e.swOpenDocOptions_Silent, "", ref oe, ref ow) as IModelDoc2;
+                using (Inserter.Hidden(app))
+                    doc = app.OpenDoc6(path, (int)swDocumentTypes_e.swDocPART, (int)swOpenDocOptions_e.swOpenDocOptions_Silent, "", ref oe, ref ow) as IModelDoc2;
             }
             if (doc == null) throw new InvalidOperationException("SOLIDWORKS couldn't open or make " + Path.GetFileName(path) + ".");
 
