@@ -105,13 +105,20 @@ namespace BtrLibrary
             if (nc > 0) centroid = V.Mul(centroid, 1.0 / nc);
             var used = new HashSet<Round>();
 
-            // Face of a hole that looks out of the assembly (away from the middle of all the holes).
+            // Face of a hole that looks out of the assembly (away from the middle of all the holes). When every hole is in
+            // one plate, "away from the middle" is sideways and says nothing, so use the side the user is looking at.
             Flat Outer(Round h)
             {
                 var mid = h.Mid ?? h.O;
-                var outDir = V.Sub(mid, centroid);
-                var e = h.EndToward(V.Dot(outDir, h.A) >= 0 ? h.A : V.Neg(h.A));
-                return e ?? h.Ends[0];
+                double along = V.Dot(V.Sub(mid, centroid), h.A);
+                double thick = h.Ends.Count >= 2 ? Math.Abs(V.Dot(V.Sub(h.Ends[1].P, h.Ends[0].P), h.A)) : 0.001;
+                if (Math.Abs(along) <= Math.Max(thick, 0.001) && h.Ends.Count >= 2)
+                {
+                    var viewer = h.Ends.OrderByDescending(e => TowardViewer(app, doc, e.N)).First();
+                    if (TowardViewer(app, doc, viewer.N) > 0.05) return viewer;
+                }
+                var end = h.EndToward(along >= 0 ? h.A : V.Neg(h.A));
+                return end ?? h.Ends[0];
             }
 
             // Partner: a hole in another part on the same axis.
@@ -252,6 +259,20 @@ namespace BtrLibrary
                 if (it != null) return it;
             }
             return null;
+        }
+
+        /// <summary>How much a direction (assembly space) points out of the screen toward the user: +1 straight at them.</summary>
+        private static double TowardViewer(ISldWorks app, IModelDoc2 doc, double[] n)
+        {
+            try
+            {
+                if (!(doc.ActiveView is IModelView view) || !(view.Orientation3 is MathTransform xf)) return 0;
+                var mu = (IMathUtility)app.GetMathUtility();
+                var v = (IMathVector)mu.CreateVector(new[] { n[0], n[1], n[2] });
+                var d = (double[])((IMathVector)v.MultiplyTransform(xf)).ArrayData;
+                return d[2] / Math.Max(1e-9, Math.Sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
+            }
+            catch { return 0; }
         }
 
         // ---------------------------------------------------------------- building

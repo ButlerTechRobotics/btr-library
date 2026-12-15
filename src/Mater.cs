@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using SolidWorks.Interop.sldworks;
 using SolidWorks.Interop.swconst;
 
@@ -40,11 +41,41 @@ namespace BtrLibrary
             if (side == null) return null;
 
             // Shoulder (head/flange underside) sits ON the face; a plain end sits flush WITH it.
-            var sh = best.Shoulder;
+            var sh = Shoulder(g, best);
             if (sh != null) return Coincident(doc, side.Ctx, sh.Ctx, swMateAlign_e.swMateAlignANTI_ALIGNED) ? null : "concentric only";
             var end = best.Ends.Count > 0 ? best.Ends[0] : null;
             if (end == null) return null;
             return Coincident(doc, side.Ctx, end.Ctx, swMateAlign_e.swMateAlignALIGNED) ? null : "concentric only";
+        }
+
+        /// <summary>
+        /// The flange underside or screw-head underside for a pilot/shank cylinder. Usually it's a flat right next to the
+        /// cylinder (Round.Shoulder), but vendor bearings often have a relief groove between the pilot and the flange, so
+        /// failing that: the nearest flat square to the axis, past the far end of the cylinder (within 1/4"), facing back
+        /// toward it.
+        /// </summary>
+        internal static Flat Shoulder(CompGeo g, Round c)
+        {
+            var sh = c.Shoulder;
+            if (sh != null || c.Mid == null) return sh;
+
+            // Where the cylinder's known plain end is (if any), so we look at the other end.
+            double endT = 0, half = 0;
+            var end = c.Ends.FirstOrDefault();
+            if (end != null) { endT = V.Dot(V.Sub(end.P, c.Mid), c.A); half = Math.Abs(endT); }
+
+            Flat best = null; double bestDist = double.MaxValue;
+            foreach (var f in g.Flats)
+            {
+                if (Math.Abs(V.Dot(f.N, c.A)) < 0.995) continue;                 // square to the axis
+                if (V.Dot(V.Sub(c.Mid, f.P), f.N) <= 1e-6) continue;             // faces back toward the cylinder
+                double t = V.Dot(V.Sub(f.P, c.Mid), c.A);
+                if (end != null && Math.Sign(t) == Math.Sign(endT)) continue;    // not the plain end's side
+                double past = Math.Abs(t) - half;                                // beyond the cylinder's far end
+                if (past < -0.0005 || past > 0.25 * Geo.In) continue;
+                if (past < bestDist) { bestDist = past; best = f; }
+            }
+            return best;
         }
 
         public static string OntoShaft(IModelDoc2 doc, CompGeo g, Round shaft)
