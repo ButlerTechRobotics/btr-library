@@ -76,6 +76,11 @@ two monitors (144 and 96 DPI), Avast installed.
   silently left a new part open, and `OpenDoc6` on a file that is already open threw RPC_E_SERVERFAULT. Closing the
   only open document from another process hung SOLIDWORKS until it was killed (twice on 2026-12-15). Probes must check
   that an assembly is open first, and code should reuse `GetOpenDocumentByName(path)` before calling OpenDoc6.
+- **Open existing files hidden when the add-in edits them.** A visible `OpenDoc6` of an existing generated part, made
+  inside Shift+A's build, crashed SOLIDWORKS with an access violation (2026-12-15). Opened hidden, the same file takes
+  a new configuration fine. Out-of-process probes can start their own SOLIDWORKS with
+  `Activator.CreateInstance(Type.GetTypeFromProgID("SldWorks.Application"))`, which keeps the user's session out of it.
+  Stop that process afterwards: it lingered after ExitApp.
 - All SOLIDWORKS API calls happen on the UI thread (task pane event handlers). Background threads only for file IO / HTTP.
 - `DisplayWindowFromHandlex64` hosts the WinForms control — no COM-visible UserControl needed.
 - Theme must match the BTR web apps (CSS vars in btr-calc `index.html`): charcoal bar `#181818`, 325 blue `#0b3bbf`,
@@ -182,6 +187,21 @@ They hand off through Markdown files in the team's work folder (`plugin/referenc
   swing the wrong way, transpose it. Robot axes: +X forward, +Y up, +Z left, origin = frame centre on the floor.
 - Next: bridge tools `add_block` / `set_pose` / `measure` to replace the snippets once proven; a SessionStart hook if
   useful; motor numbers in `plugin/reference/motors.md` need checking against vendor sheets.
+
+## McMaster hardware (added 2026-12-15, verified in SOLIDWORKS)
+
+`manifest/hardware.json` (copied next to the DLL) lists the team's McMaster hardware, read from mcmaster.com on 2026-12-15:
+- 18-8 stainless button head screws (92949A), 18-8 nylon-insert locknuts (91831A) and aluminum round spacers (92510A/92511A),
+  for 8-32, 10-32 and 1/4-20
+- for each: head, nut and spacer sizes, plus every stock length's part number
+
+`McMaster.cs` loads the file and overwrites ScrewSize's head, nut and spacer sizes with the real ones.
+`Hardware.McScrew`/`McNut`/`McSpacer` make one configurable part per size in `_btr-hardware`:
+- a configuration per stock length, e.g. `2.5in (92949A277)`
+- custom properties PartNo, Description, Vendor and Material on each configuration
+Fasteners picks the shortest stock screw that reaches through the nut and the nearest stock spacer. #4-40 falls back to
+the generic generated hardware. Verified 2026-12-15: Shift+A on the test gearbox built 9/9 items, 18 parts, 4 bolts.
+mates.log has `step:` lines before each risky call in the auto-assembler build; when SW crashes, the last line names the call.
 
 ## Ideas queued
 
