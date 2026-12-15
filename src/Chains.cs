@@ -26,6 +26,8 @@ namespace BtrLibrary
         public Bore Bore;
         /// <summary>Pitch radius (m): p / (2 sin(180°/N)).</summary>
         public double PitchRadiusM => Size.PitchIn * 0.0254 / (2 * Math.Sin(Math.PI / Teeth));
+        /// <summary>Outside radius (m), tooth tips: p·(0.6 + cot(180°/N))/2.</summary>
+        public double OuterRadiusM => Size.PitchIn * 0.0254 * (0.6 + 1 / Math.Tan(Math.PI / Teeth)) / 2;
     }
 
     /// <summary>A sprocket pair plus the chain (whole links) that fits the distance between them.</summary>
@@ -85,6 +87,9 @@ namespace BtrLibrary
             foreach (var a in all.Where(x => x.Bore == boreA))
                 foreach (var b in all.Where(x => x.Bore == boreB && x.Size == a.Size))
                 {
+                    // Physically possible: the sprockets' teeth clear each other by 0.05", and the chain wraps at least
+                    // 120° of the small one. Without this, 10T + 36T at 1.5" (overlapping sprockets) was offered.
+                    if (!Fits(a.OuterRadiusM, b.OuterRadiusM, a.PitchRadiusM, b.PitchRadiusM, cIn * In, 0.05 * In, 120)) continue;
                     double p = a.Size.PitchIn * In;
                     double links = Belts.Length(a.PitchRadiusM, b.PitchRadiusM, cIn * In) / p;
                     if (double.IsNaN(links)) continue;
@@ -101,6 +106,19 @@ namespace BtrLibrary
                     if (best != null) result.Add(best);
                 }
             return result;
+        }
+
+        /// <summary>
+        /// Two wheels at centre distance <paramref name="c"/> (m) clear each other by <paramref name="clear"/> (outside radii
+        /// <paramref name="o1"/>, <paramref name="o2"/>), and the loop wraps at least <paramref name="minWrapDeg"/> of the
+        /// smaller one (pitch radii <paramref name="r1"/>, <paramref name="r2"/>): wrap = 180° − 2·asin(|r2 − r1| / C).
+        /// </summary>
+        public static bool Fits(double o1, double o2, double r1, double r2, double c, double clear, double minWrapDeg)
+        {
+            if (c < o1 + o2 + clear) return false;
+            double s = Math.Abs(r2 - r1) / c;
+            if (s >= 1) return false;
+            return (Math.PI - 2 * Math.Asin(s)) * 180 / Math.PI >= minWrapDeg;
         }
 
         /// <summary>

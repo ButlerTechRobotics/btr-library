@@ -156,6 +156,10 @@ against the real API, so expect to debug these first:
   PlacePair re-collects geometry after EditRebuild3 (mates move parts, and CompGeo is a snapshot).
 - **Chains** (Chains.cs, added 2026-12-15): pitch radius p/(2·sin(180°/N)), length via Belts.Length, whole links (even
   preferred, odd = "+ half link"), same C window as belts. SplineXL plate sprockets are skipped (they need a hub). Chain
+  Options must physically fit (Chains.Fits): tooth tips (p·(0.6+cot(180°/N))/2) clear by 0.05" and 120°+ wrap on the
+  small sprocket; belts: flanges (pitch r + 0.1") clear by 0.03" and 100°+ wrap. Motor-side wheels are centred on
+  Geo.MainAxis (the axis most round faces share), not the smallest bore round: a SplineXS bore has no round bore,
+  only off-centre root fillets (sprocket landed off-centre, 2026-12-15). Chain
   part = Hardware.Chain: two bands of side plates (pitch ± plate height/2), the measured tooth-plate thickness apart,
   seated either side of sprocket A's teeth (Chains.TeethPlate = two faces looking away, ~tooth thickness apart).
 - **Axial placement on a motor** (Gears.NearPlate): distance mate from the plate's inner face to the part's OUTERMOST

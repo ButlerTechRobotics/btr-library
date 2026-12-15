@@ -179,10 +179,10 @@ namespace BtrLibrary
             if (ax.ShaftHex != null) return Mater.OnHex(doc, g, ax.ShaftHex);
             if (ax.Center != null)
             {
-                // Motor pinion: a round face in its bore, concentric with the mount's middle hole.
-                var bore = g.Rounds.Where(r => r.Concave && r.R > 0.0015 && r.R < 0.006).OrderBy(r => r.R).FirstOrDefault()
-                        ?? g.Rounds.Where(r => r.R > 0.0015 && r.R < 0.006).OrderBy(r => r.R).FirstOrDefault();
-                if (bore == null) return "no round face in the motor part's bore to centre it on";
+                // Motor pinion/pulley/sprocket: a round face on its own axis (see Geo.MainAxis), concentric with the
+                // mount's middle hole.
+                var bore = Geo.MainAxis(g);
+                if (bore == null) return "no round face on the motor part's axis to centre it on";
                 return Mater.Concentric(doc, ax.Center.Ctx, bore.Ctx) ? null : "the concentric mate on the motor failed";
             }
             return "no shaft to put the gear on";

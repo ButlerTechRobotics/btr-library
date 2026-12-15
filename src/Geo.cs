@@ -135,6 +135,26 @@ namespace BtrLibrary
 
     internal static class Geo
     {
+        /// <summary>
+        /// The round face on a wheel's (gear, pulley, sprocket) own axis. The axis is found by a vote: the hub, flanges,
+        /// chamfers and bore all share the centre line, while a spline's root fillets (and pocket fillets) each have
+        /// their own. "Smallest concave round" picked a SplineXS sprocket's root fillet and put it off-centre on the
+        /// motor (2026-12-15). Returns the largest round on the winning axis, or null.
+        /// </summary>
+        public static Round MainAxis(CompGeo g)
+        {
+            Round best = null; int bestVotes = 0; double bestR = 0;
+            foreach (var r in g.Rounds)
+            {
+                int votes = 0; Round big = r;
+                foreach (var s in g.Rounds)
+                    if (Math.Abs(V.Dot(s.A, r.A)) > 0.9999 && s.AxisDistance(r.O) < 0.0001)
+                    { votes++; if (s.R > big.R) big = s; }
+                if (votes > bestVotes || votes == bestVotes && big.R > bestR) { bestVotes = votes; best = big; bestR = big.R; }
+            }
+            return best;
+        }
+
         private const double Square = 0.995;
         public const double In = 0.0254;
 

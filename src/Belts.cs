@@ -101,6 +101,8 @@ namespace BtrLibrary
                 foreach (var a in all.Where(x => x.Bore == boreA && x.WidthMm == width))
                     foreach (var b in all.Where(x => x.Bore == boreB && x.WidthMm == width && x.Profile == a.Profile))
                     {
+                        // Flanges (about pitch radius + 0.1") clear each other, and the belt wraps 100°+ of the small pulley.
+                        if (!Chains.Fits(a.PitchRadiusM + 0.1 * In, b.PitchRadiusM + 0.1 * In, a.PitchRadiusM, b.PitchRadiusM, cIn * In, 0.03 * In, 100)) continue;
                         double pitch = PitchMm(a.Profile) / 1000;
                         double teeth = Length(a.PitchRadiusM, b.PitchRadiusM, cIn * In) / pitch;
                         if (double.IsNaN(teeth)) continue;
@@ -173,9 +175,8 @@ namespace BtrLibrary
         private static object Hub(CompGeo g, GearAxis ax)
         {
             if (ax.Center != null) return ax.Center.Ctx;
-            // Pulley flange: its biggest outside round face (on the pulley's axis).
-            var r = g.Rounds.Where(x => !x.Concave).OrderByDescending(x => x.R).FirstOrDefault();
-            return r?.Ctx;
+            // A round face on the wheel's own axis (a flange, hub or top lands).
+            return Geo.MainAxis(g)?.Ctx;
         }
     }
 }
