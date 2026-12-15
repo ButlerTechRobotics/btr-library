@@ -104,6 +104,27 @@ A two-plate gearbox: matching bearing holes, a motor mount, bolt holes through b
 - [ ] run_csharp is refused until "Allow Claude to run code" is ticked (warning dialog), then works (e.g. count the faces of the active part).
 - [ ] New access token → Claude gets 401 until it's set up again.
 
+## 9c. BTR Cortex plugin
+
+Needs 9b working and "Allow Claude to run code" ticked. Use a scratch robot folder (e.g. `Documents\cortex-test`).
+
+- [ ] Install from this checkout: in Claude Code, `/plugin marketplace add C:\Users\ayden\Downloads\btr-library\btr-library`,
+  then `/plugin install btr-cortex@btr`. `/help` lists the 8 `/btr-cortex:` commands.
+- [ ] `/btr-cortex:setup 325` makes `btr-cortex.json`, and every readiness line is ✓ (or gives a fix that works).
+- [ ] Skip kickoff for now: write a short `games/test/game.md` by hand (frame perimeter 120", max height 60",
+  extension 12", one target at 48"), set `"game": "test"`, then `/btr-cortex:brief tall-arm "elevator plus a short arm, scores at 48 in"`.
+  It stops with open questions; say "take the defaults".
+- [ ] `/btr-cortex:concept tall-arm`. **This is the big test of the snippets in `plugin/reference/solidworks-patterns.md`:**
+  - [ ] Pattern 1: the new assembly saves under `CAD\test\concepts\tall-arm\`.
+  - [ ] Pattern 2: block parts get made without a window flashing, land at the right place, and get their colours. Your assembly window stays active.
+  - [ ] Pattern 3: an arm swings the right way for a positive angle (lifts when pointing forward). **If it goes the wrong way, write that down**: the matrix needs transposing.
+  - [ ] Pattern 4: measured heights match the hand numbers to within about 1".
+  - [ ] Ctrl+Z undoes one block or one pose at a time.
+  - [ ] `concepts/tall-arm.md` has the numbers block, rule checks, poses table and block list.
+- [ ] Make a second concept, then `/btr-cortex:compare` gives a table and doesn't write `decisions.md` until you pick.
+- [ ] `/btr-cortex:calc "arm 10 lb at 18 in, 2 Kraken X60"` gives a sensible ratio with the working shown.
+- [ ] Optional: `/btr-cortex:detail arm` on a real plate assembly (it should use insert_part / gear_pairs, and tell you when to press A or Shift+A).
+
 ## 10. Release
 
 - [ ] Bump `<Version>` in `src\BtrLibrary.csproj` to 0.4.0.
