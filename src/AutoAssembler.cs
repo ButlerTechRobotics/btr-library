@@ -42,15 +42,26 @@ namespace BtrLibrary
         }
         private sealed class BearingJob : Job { public LibraryItem Item; public Round Hole; public Flat Face; public IComponent2 Placed; }
         private sealed class ShaftJob : Job { public BearingJob A, B; public double LengthIn; public Flat EndFace; public GearAxis Axis; }
-        /// <summary>Gears or pulleys+belt between two axes; the user picks one of the Choices.</summary>
+        /// <summary>One way to drive B from A: a gear pair, pulleys + belt, or sprockets + chain.</summary>
+        private sealed class DriveOption
+        {
+            public string Text;
+            public double Ratio;
+            public Func<List<IComponent2>, string> Build;
+        }
+        private sealed class DriveKind
+        {
+            public string Name;                                  // Gears, Belt, Chain
+            public List<DriveOption> Options = new List<DriveOption>();   // only ones that fit, sorted by ratio
+        }
+        /// <summary>A motor/shaft pair: the user picks the kind (gears, belt, chain) and one option of it.</summary>
         private sealed class PairJob : Job
         {
             public GearAxis A, B;
-            public bool IsBelt;
-            public List<string> Choices = new List<string>();
-            public List<Func<List<IComponent2>, string>> Builders = new List<Func<List<IComponent2>, string>>();
-            public List<double> Ratios = new List<double>();
-            public int Choice;
+            public double DistIn;
+            public List<DriveKind> Kinds = new List<DriveKind>();
+            public int Kind, Choice;
+            public DriveOption Picked => Kinds.Count == 0 ? null : Kinds[Kind].Options[Math.Max(0, Math.Min(Choice, Kinds[Kind].Options.Count - 1))];
         }
         private sealed class ScrewJob : Job { public BoltJob Bolt; }
 
@@ -275,6 +286,7 @@ namespace BtrLibrary
             var families = new Dictionary<Bore, List<GearItem>>();
             List<GearItem> Fam(Bore b) => families.TryGetValue(b, out var f) ? f : families[b] = Gears.Family(items, b);
             var pulleys = Belts.All(items);
+            var sprockets = Chains.All(items);
 
             for (int i = 0; i < axes.Count; i++)
                 for (int j = i + 1; j < axes.Count; j++)
@@ -287,56 +299,71 @@ namespace BtrLibrary
                     // Driving side first: a motor, else the shaft nearer a motor.
                     if (b.Center != null || a.Center == null && MotorDist(b) < MotorDist(a)) { var t = a; a = b; b = t; }
                     var ax = a; var bx = b;
-                    var gears = Gears.Pairs(Fam(a.Bore), Fam(b.Bore), d);
-                    var fits = new List<Tuple<GearItem, GearItem, double, double>>();   // gear A, gear B, ratio, gap off the plate (m)
-                    int hit = 0;
-                    foreach (var p in gears)
-                    {
-                        double ra = Gears.OuterR(p.Item1), rb = Gears.OuterR(p.Item2);
-                        var gap = Room(a, ra, b, rb, axes, motors, holes, out string why);
-                        if (gap < 0) { hit++; continue; }
-                        fits.Add(Tuple.Create(p.Item1, p.Item2, (double)p.Item2.Teeth / p.Item1.Teeth, gap));
-                    }
-                    if (hit > 0) notes.Add($"{hit} gear pair(s) for {a.Label}–{b.Label} left out: they'd hit a plate edge, shaft, motor or spacer.");
-                    if (fits.Count > 0)
-                    {
-                        var gj = new PairJob { A = a, B = b, Text = $"Gears, {a.Label} to {b.Label} ({d:0.###}\" apart)" };
-                        foreach (var p in fits.OrderBy(f => f.Item3))
-                        {
-                            var g1 = p.Item1; var g2 = p.Item2; double gap = p.Item4;
-                            gj.Choices.Add($"{p.Item3:0.00}:1   {g1.Teeth}T on {a.Label} + {g2.Teeth}T on {b.Label}" +
-                                           (gap > 0 ? $"   ({gap / In:0.00}\" off the plate, clears the motor screws)" : ""));
-                            gj.Ratios.Add(p.Item3);
-                            gj.Builders.Add(added => Gears.Build(app, doc, g1, ax, g2, bx, added, gap));
-                        }
-                        gj.Choice = gj.Choices.Count - 1;      // biggest reduction, until a target ratio says otherwise
-                        jobs.Add(gj);
-                    }
-                    gears = fits.Select(f => Tuple.Create(f.Item1, f.Item2)).ToList();
+                    var pj = new PairJob { A = a, B = b, DistIn = d, Text = $"{a.Label} to {b.Label} ({d:0.###}\" apart)" };
 
-                    // Pulleys: pitch radius plus ~0.1" for the flange; same room checks as gears.
-                    int beltHit = 0;
-                    var belts = Belts.Options(pulleys, a.Bore, b.Bore, d)
-                        .Where(o => { bool ok = Room(a, o.A.PitchRadiusM + 0.1 * In, b, o.B.PitchRadiusM + 0.1 * In, axes, motors, holes, out _) >= 0;
-                                      if (!ok) beltHit++; return ok; }).ToList();
-                    if (beltHit > 0) notes.Add($"{beltHit} pulley pair(s) for {a.Label}–{b.Label} left out: they'd hit a plate edge, shaft, motor or spacer.");
-                    if (belts.Count > 0)
+                    // Gears.
+                    var gk = new DriveKind { Name = "Gears" };
+                    int hit = 0;
+                    foreach (var p in Gears.Pairs(Fam(a.Bore), Fam(b.Bore), d))
                     {
-                        // Where gears also fit, gears are ticked and the belt isn't.
-                        var bj = new PairJob { A = a, B = b, IsBelt = true, On = gears.Count == 0, Text = $"Belt, {a.Label} to {b.Label} ({d:0.###}\" apart)" };
-                        foreach (var o in belts.OrderBy(o => (double)o.B.Teeth / o.A.Teeth))
+                        var gap = Room(a, Gears.OuterR(p.Item1), b, Gears.OuterR(p.Item2), axes, motors, holes, out _);
+                        if (gap < 0) { hit++; continue; }
+                        var g1 = p.Item1; var g2 = p.Item2; double r = (double)g2.Teeth / g1.Teeth;
+                        gk.Options.Add(new DriveOption
                         {
-                            double r = (double)o.B.Teeth / o.A.Teeth;
-                            bj.Choices.Add($"{r:0.00}:1   " + o.Text(a.Label, b.Label));
-                            bj.Ratios.Add(r);
-                            bj.Builders.Add(added => Belts.Build(app, doc, o, ax, bx, added));
+                            Ratio = r,
+                            Text = $"{r:0.00}:1   {g1.Teeth}T + {g2.Teeth}T" + (gap > 0 ? $"   ({gap / In:0.00}\" off the plate)" : ""),
+                            Build = added => Gears.Build(app, doc, g1, ax, g2, bx, added, gap),
+                        });
+                    }
+
+                    // Pulleys and belt: pitch radius plus ~0.1" for the flange.
+                    var bk = new DriveKind { Name = "Belt" };
+                    foreach (var o in Belts.Options(pulleys, a.Bore, b.Bore, d))
+                    {
+                        var gap = Room(a, o.A.PitchRadiusM + 0.1 * In, b, o.B.PitchRadiusM + 0.1 * In, axes, motors, holes, out _);
+                        if (gap < 0) { hit++; continue; }
+                        o.Gap = gap; var oo = o; double r = (double)o.B.Teeth / o.A.Teeth;
+                        bk.Options.Add(new DriveOption
+                        {
+                            Ratio = r,
+                            Text = $"{r:0.00}:1   {o.A.Teeth}T + {o.B.Teeth}T {o.A.Profile} {o.A.WidthMm}mm, {o.BeltTeeth}T belt",
+                            Build = added => Belts.Build(app, doc, oo, ax, bx, added),
+                        });
+                    }
+
+                    // Sprockets and chain: pitch radius plus half the chain's plate height.
+                    var ck = new DriveKind { Name = "Chain" };
+                    foreach (var o in Chains.Options(sprockets, a.Bore, b.Bore, d))
+                    {
+                        double h = o.A.Size.PlateHeightIn / 2 * In;
+                        var gap = Room(a, o.A.PitchRadiusM + h, b, o.B.PitchRadiusM + h, axes, motors, holes, out _);
+                        if (gap < 0) { hit++; continue; }
+                        o.Gap = gap; var oo = o; double r = (double)o.B.Teeth / o.A.Teeth;
+                        ck.Options.Add(new DriveOption
+                        {
+                            Ratio = r,
+                            Text = $"{r:0.00}:1   {o.A.Teeth}T + {o.B.Teeth}T {o.A.Size.Name}, {o.Links} links" + (o.Links % 2 == 1 ? " (+ half link)" : ""),
+                            Build = added => Chains.Build(app, doc, oo, ax, bx, added),
+                        });
+                    }
+
+                    if (hit > 0) notes.Add($"{hit} option(s) for {a.Label}–{b.Label} left out: they'd hit a plate edge, shaft, motor or spacer.");
+                    foreach (var k in new[] { gk, bk, ck })
+                        if (k.Options.Count > 0)
+                        {
+                            k.Options = k.Options.OrderBy(o => o.Ratio).ThenBy(o => o.Text).ToList();
+                            pj.Kinds.Add(k);
                         }
-                        bj.Choice = bj.Choices.Count - 1;
-                        jobs.Add(bj);
+                    if (pj.Kinds.Count > 0)
+                    {
+                        pj.Kind = 0;                                         // gears first where they fit
+                        pj.Choice = pj.Kinds[0].Options.Count - 1;           // biggest reduction, until a target ratio says otherwise
+                        jobs.Add(pj);
                     }
                 }
             if (jobs.OfType<PairJob>().Any())
-                notes.Add("Gears and belts: type a target ratio or tick one option per line. On a motor they're spaced off the plate; between two shafts they stay together but can still slide. Teeth aren't phased: turn a gear to mesh.");
+                notes.Add("Drives: pick gears, belt or chain and a ratio for each pair (only options that fit are listed). On a motor they're spaced off the plate; between two shafts they stay together but can still slide. Teeth aren't phased: turn a gear to mesh.");
         }
 
         private static LibraryItem BearingFor(List<LibraryItem> items, double holeIn)
@@ -447,9 +474,10 @@ namespace BtrLibrary
                 foreach (var j in jobs.OfType<PairJob>())
                     Try(() =>
                     {
-                        MateLog.Write("step: pair " + j.A.Label + "-" + j.B.Label + " choice " + j.Choice);
-                        if (!j.A.Placed || !j.B.Placed) return $"{(j.IsBelt ? "belt" : "gears")} {j.A.Label}–{j.B.Label}: its shaft or motor wasn't built";
-                        return j.Builders[Math.Max(0, Math.Min(j.Choice, j.Builders.Count - 1))](added);
+                        var pick = j.Picked;
+                        MateLog.Write("step: pair " + j.A.Label + "-" + j.B.Label + ": " + j.Kinds[j.Kind].Name + " " + pick.Text);
+                        if (!j.A.Placed || !j.B.Placed) return $"{j.Kinds[j.Kind].Name.ToLowerInvariant()} {j.A.Label}–{j.B.Label}: its shaft or motor wasn't built";
+                        return pick.Build(added);
                     });
 
                 var bolts = jobs.OfType<ScrewJob>().Select(s => s.Bolt).ToList();
@@ -478,7 +506,15 @@ namespace BtrLibrary
         private sealed class PlanCard : Form
         {
             private readonly TreeView _tree = new TreeView();
-            private readonly List<Tuple<PairJob, TreeNode>> _pairs = new List<Tuple<PairJob, TreeNode>>();
+            private readonly List<DriveRow> _rows = new List<DriveRow>();
+
+            /// <summary>One motor/shaft pair on the card: tick, kind (Gears/Belt/Chain), and the option of that kind.</summary>
+            private sealed class DriveRow
+            {
+                public PairJob Job;
+                public CheckBox On;
+                public ComboBox Kind, Option;
+            }
             private readonly TextBox _target = new TextBox();
 
             public PlanCard(List<Job> jobs, List<string> notes)
@@ -490,7 +526,7 @@ namespace BtrLibrary
                 StartPosition = FormStartPosition.CenterParent;
                 ShowInTaskbar = false;
                 KeyPreview = true;
-                Size = new Size((int)(420 * s), (int)(480 * s));
+                Size = new Size((int)(560 * s), (int)(560 * s));
                 BackColor = p.Panel; ForeColor = p.Ink; Font = BtrFonts.Ui(9.5f);
 
                 var title = new Label { Text = "Check the plan, then Build (Enter). Untick anything you don't want.", Dock = DockStyle.Top, Height = (int)(34 * s), Padding = new Padding((int)(10 * s), (int)(10 * s), 0, 0), ForeColor = p.Ink2 };
@@ -511,24 +547,6 @@ namespace BtrLibrary
                 Group("Motors", jobs.OfType<MotorJob>());
                 Group("Bearings", jobs.OfType<BearingJob>());
                 Group("Shafts", jobs.OfType<ShaftJob>());
-                void Pairs(string name, List<PairJob> list)
-                {
-                    if (list.Count == 0) return;
-                    var gn = _tree.Nodes.Add($"{name}   {list.Count}");
-                    gn.Checked = list.Any(j => j.On);
-                    foreach (var j in list)
-                    {
-                        var jn = gn.Nodes.Add(j.Text); jn.Tag = j; jn.Checked = j.On;
-                        _pairs.Add(Tuple.Create(j, jn));
-                        for (int i = 0; i < j.Choices.Count; i++)
-                        {
-                            var on = jn.Nodes.Add(j.Choices[i]);
-                            on.Tag = i; on.Checked = i == j.Choice;
-                        }
-                    }
-                }
-                Pairs("Gears", jobs.OfType<PairJob>().Where(j => !j.IsBelt).ToList());
-                Pairs("Pulleys and belts", jobs.OfType<PairJob>().Where(j => j.IsBelt).ToList());
                 Group("Screws, nuts and spacers", jobs.OfType<ScrewJob>());
                 if (notes.Count > 0)
                 {
@@ -538,25 +556,55 @@ namespace BtrLibrary
                 _tree.AfterCheck += (o, e) =>
                 {
                     if (e.Action == TreeViewAction.Unknown) return;
-                    if (e.Node.Tag is int)
-                    {
-                        // Gear options work like radio buttons: one pair per line.
-                        foreach (TreeNode sib in e.Node.Parent.Nodes) if (sib != e.Node) sib.Checked = false;
-                        if (e.Node.Checked) e.Node.Parent.Checked = true;
-                        return;
-                    }
-                    foreach (TreeNode c in e.Node.Nodes) if (!(c.Tag is int)) c.Checked = e.Node.Checked;
+                    foreach (TreeNode c in e.Node.Nodes) c.Checked = e.Node.Checked;
                 };
 
                 // Target ratio: picks the closest option on every gear/belt line. Remembered for next time.
-                var ratioBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = (int)(34 * s), Padding = new Padding((int)(8 * s), 0, 0, 0), Visible = _pairs.Count > 0 };
+                var pairs = jobs.OfType<PairJob>().ToList();
+                var drives = new TableLayoutPanel
+                {
+                    Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, Padding = new Padding((int)(8 * s), 0, (int)(8 * s), (int)(6 * s)),
+                    Visible = pairs.Count > 0,
+                };
+                drives.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+                drives.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+                drives.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                ComboBox Combo(int w) => new ComboBox
+                {
+                    DropDownStyle = ComboBoxStyle.DropDownList, Width = (int)(w * s), FlatStyle = FlatStyle.Flat,
+                    BackColor = p.Field, ForeColor = p.Ink, Margin = new Padding((int)(4 * s), (int)(2 * s), 0, (int)(2 * s)),
+                };
+                foreach (var j in pairs)
+                {
+                    var row = new DriveRow { Job = j, Kind = Combo(90), Option = Combo(300) };
+                    row.On = new CheckBox { Text = j.Text, Checked = j.On, AutoSize = true, ForeColor = p.Ink, Margin = new Padding(0, (int)(6 * s), (int)(6 * s), 0) };
+                    row.Option.Dock = DockStyle.Fill;
+                    foreach (var k in j.Kinds) row.Kind.Items.Add($"{k.Name} ({k.Options.Count})");
+                    row.Kind.SelectedIndex = j.Kind;
+                    var r = row;
+                    row.Kind.SelectedIndexChanged += (o, e) => { r.Job.Kind = r.Kind.SelectedIndex; FillOptions(r); PickRatio(r); };
+                    row.Option.SelectedIndexChanged += (o, e) => r.Job.Choice = r.Option.SelectedIndex;
+                    row.On.CheckedChanged += (o, e) => { r.Kind.Enabled = r.Option.Enabled = r.On.Checked; };
+                    FillOptions(row);
+                    // Label on its own line, then the two pickers, so long option texts have room.
+                    drives.Controls.Add(row.On, 0, drives.RowCount);
+                    drives.SetColumnSpan(row.On, 3);
+                    drives.RowCount++;
+                    drives.Controls.Add(new Label { Width = (int)(14 * s) }, 0, drives.RowCount);
+                    drives.Controls.Add(row.Kind, 1, drives.RowCount);
+                    drives.Controls.Add(row.Option, 2, drives.RowCount);
+                    drives.RowCount++;
+                    _rows.Add(row);
+                }
+
+                var ratioBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = (int)(34 * s), Padding = new Padding((int)(8 * s), 0, 0, 0), Visible = pairs.Count > 0 };
                 var rl = new Label { Text = "Target ratio", AutoSize = true, Margin = new Padding(0, (int)(7 * s), (int)(6 * s), 0), ForeColor = p.Ink2 };
                 _target.Width = (int)(60 * s); _target.Text = Settings.TargetRatio;
                 _target.BackColor = p.Field; _target.ForeColor = p.Ink; _target.BorderStyle = BorderStyle.FixedSingle;
-                var rl2 = new Label { Text = ":1   (blank = biggest reduction)", AutoSize = true, Margin = new Padding((int)(2 * s), (int)(7 * s), 0, 0), ForeColor = p.Ink2 };
+                var rl2 = new Label { Text = ":1   for every drive (blank = biggest reduction)", AutoSize = true, Margin = new Padding((int)(2 * s), (int)(7 * s), 0, 0), ForeColor = p.Ink2 };
                 ratioBar.Controls.Add(rl); ratioBar.Controls.Add(_target); ratioBar.Controls.Add(rl2);
-                _target.TextChanged += (o, e) => PickRatios();
-                PickRatios();
+                _target.TextChanged += (o, e) => { foreach (var r in _rows) PickRatio(r); };
+                foreach (var r in _rows) PickRatio(r);
 
                 var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = (int)(46 * s), Padding = new Padding((int)(8 * s)) };
                 var build = new BtrButton("Build", BtnKind.Primary) { UiScale = s };
@@ -567,6 +615,7 @@ namespace BtrLibrary
                 bar.Controls.Add(build); bar.Controls.Add(cancel);
 
                 Controls.Add(_tree);
+                Controls.Add(drives);
                 Controls.Add(ratioBar);
                 Controls.Add(title);
                 Controls.Add(bar);
@@ -578,25 +627,30 @@ namespace BtrLibrary
                 Shown += (o, e) => _tree.ExpandAll();
             }
 
-            private void PickRatios()
+            private static void FillOptions(DriveRow r)
             {
+                r.Option.Items.Clear();
+                foreach (var o in r.Job.Kinds[r.Job.Kind].Options) r.Option.Items.Add(o.Text);
+            }
+
+            /// <summary>The option of the row's kind closest to the target ratio (by log ratio), else the biggest reduction.</summary>
+            private void PickRatio(DriveRow r)
+            {
+                var opts = r.Job.Kinds[r.Job.Kind].Options;
+                if (opts.Count == 0) return;
                 var txt = (_target.Text ?? "").Trim().Replace(":1", "").Trim();
-                bool has = double.TryParse(txt, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double want) && want > 0;
-                foreach (var pr in _pairs)
+                int pick = opts.Count - 1;
+                if (double.TryParse(txt, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double want) && want > 0)
                 {
-                    var j = pr.Item1; if (j.Ratios.Count == 0) continue;
-                    int pick = j.Ratios.Count - 1;
-                    if (has)
+                    double best = double.MaxValue;
+                    for (int i = 0; i < opts.Count; i++)
                     {
-                        double best = double.MaxValue;
-                        for (int i = 0; i < j.Ratios.Count; i++)
-                        {
-                            double d = Math.Abs(Math.Log(j.Ratios[i] / want));
-                            if (d < best) { best = d; pick = i; }
-                        }
+                        double d = Math.Abs(Math.Log(opts[i].Ratio / want));
+                        if (d < best) { best = d; pick = i; }
                     }
-                    foreach (TreeNode o in pr.Item2.Nodes) if (o.Tag is int k) o.Checked = k == pick;
                 }
+                r.Option.SelectedIndex = pick;
+                r.Job.Choice = pick;
             }
 
             private void Apply()
@@ -607,13 +661,13 @@ namespace BtrLibrary
                     {
                         if (!(c.Tag is Job j)) continue;
                         j.On = c.Checked;
-                        if (j is PairJob gj)
-                        {
-                            gj.Choice = -1;
-                            foreach (TreeNode o in c.Nodes) if (o.Checked && o.Tag is int k) gj.Choice = k;
-                            if (gj.Choice < 0) gj.On = false;
-                        }
                     }
+                foreach (var r in _rows)
+                {
+                    r.Job.On = r.On.Checked;
+                    r.Job.Kind = Math.Max(0, r.Kind.SelectedIndex);
+                    r.Job.Choice = Math.Max(0, r.Option.SelectedIndex);
+                }
             }
         }
     }

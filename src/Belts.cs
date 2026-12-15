@@ -26,6 +26,7 @@ namespace BtrLibrary
         public PulleyItem A, B;
         public int BeltTeeth;
         public double NominalCIn;     // C-C the belt is made for
+        public double Gap;            // m off the motor plate (clears the motor screw heads); set by the planner
         public string Text(string la, string lb) =>
             $"{A.Teeth}T on {la} + {B.Teeth}T on {lb}, {BeltTeeth}T {A.Profile} {A.WidthMm}mm belt";
     }
@@ -118,34 +119,54 @@ namespace BtrLibrary
             return result.OrderBy(o => o.A.Profile).ThenBy(o => o.A.Teeth).ThenBy(o => o.B.Teeth).ToList();
         }
 
-        /// <summary>Puts both pulleys on (in one plane) and a belt around them at the real distance between the axes.</summary>
+        /// <summary>
+        /// Puts both pulleys on, lined up by their grooves, spaced off the motor plate, and a belt in the grooves at the
+        /// real distance between the axes.
+        /// </summary>
         public static string Build(ISldWorks app, IModelDoc2 doc, BeltOption o, GearAxis a, GearAxis b, List<IComponent2> added)
         {
-            string err = Gears.PlacePair(app, doc, o.A.Item, a, o.B.Item, b, added, out var ga, out var gb);
+            double w = o.A.WidthMm / 1000.0;
+            Flat Floor(CompGeo g) => Groove(g, a.A, w)?.Item1;
+            string err = Gears.PlacePair(app, doc, o.A.Item, a, o.B.Item, b, added, out var ga, out var gb, o.Gap, Floor);
 
             double c = Gears.Distance(a, b) * In;
             var path = Hardware.Belt(app, o.A.Profile, o.A.WidthMm, o.BeltTeeth, $"{o.A.Teeth}T-{o.B.Teeth}T", o.A.PitchRadiusM, o.B.PitchRadiusM, c);
             var belt = Inserter.AddFile(app, doc, path, "", 1)[0]; added.Add(belt);
-            var bg = Geo.Collect(app, belt);
+            return MateLoop(app, doc, belt, a, b, ga, gb, o.A.Teeth <= o.B.Teeth, (bg, pa) =>
+            {
+                // Belt's face looking back along the axis, onto the groove's floor face (the flange it rests against).
+                var groove = Groove(pa, a.A, w);
+                var bf = bg.Flats.Where(f => V.Dot(f.N, a.A) < -0.999).OrderBy(f => V.Dot(f.P, a.A)).FirstOrDefault();
+                if (groove == null || bf == null) return "belt on, but the pulley's groove wasn't found (slide the belt into place)";
+                return Mater.Coincident(doc, groove.Item1.Ctx, bf.Ctx, swMateAlign_e.swMateAlignANTI_ALIGNED) ? null : "belt on, but its groove mate failed";
+            }) ?? err;
+        }
 
-            // Belt's inner arcs: the smaller-radius one goes round the smaller pulley.
+        /// <summary>A pulley's groove: the two flange faces that look at each other, a belt width (+ up to 4 mm) apart.</summary>
+        internal static Tuple<Flat, Flat> Groove(CompGeo g, double[] axis, double widthM) =>
+            Gears.FacePair(g, axis, widthM + 0.0015, 0.0025, facingIn: true);
+
+        /// <summary>
+        /// Shared by belts and chains: the loop's inner arcs concentric with each axis (smaller arc on the smaller
+        /// wheel), then <paramref name="seat"/> mates it into the wheel's plane (after a rebuild, with fresh geometry).
+        /// </summary>
+        internal static string MateLoop(ISldWorks app, IModelDoc2 doc, IComponent2 loop, GearAxis a, GearAxis b, CompGeo ga, CompGeo gb,
+                                        bool aSmaller, Func<CompGeo, CompGeo, string> seat)
+        {
+            var bg = Geo.Collect(app, loop);
             var arcs = bg.Rounds.Where(r => r.Concave).OrderBy(r => r.R).ToList();
-            if (arcs.Count < 2) return err ?? "the belt has no inner arcs to mate";
-            bool aSmaller = o.A.Teeth <= o.B.Teeth;
+            if (arcs.Count < 2) return "the loop has no inner arcs to mate";
             var arcA = aSmaller ? arcs[0] : arcs[arcs.Count - 1];
             var arcB = aSmaller ? arcs[arcs.Count - 1] : arcs[0];
 
             var ra = Hub(ga, a); var rb = Hub(gb, b);
-            if (ra == null || rb == null) return err ?? "the pulleys have no round face to centre the belt on";
-            if (!Mater.Concentric(doc, ra, arcA.Ctx)) return err ?? "the belt's first concentric mate failed";
-            if (!Mater.Concentric(doc, rb, arcB.Ctx)) return err ?? "the belt's second concentric mate failed";
+            if (ra == null || rb == null) return "no round face on the wheels to centre the loop on";
+            if (!Mater.Concentric(doc, ra, arcA.Ctx)) return "the loop's first concentric mate failed";
+            if (!Mater.Concentric(doc, rb, arcB.Ctx)) return "the loop's second concentric mate failed";
 
-            // Flush with the pulleys' outer faces, so it sits in their plane.
             doc.EditRebuild3();
-            bg = Geo.Collect(app, belt);
-            var pf = Gears.SideFace(ga, a.A); var bf = Gears.SideFace(bg, a.A);
-            if (pf != null && bf != null) Mater.Coincident(doc, pf.Ctx, bf.Ctx, swMateAlign_e.swMateAlignALIGNED);
-            return err;
+            var wheel = ga.Comp != null ? Geo.Collect(app, ga.Comp) : ga;     // where wheel A is now
+            return seat(Geo.Collect(app, loop), wheel);
         }
 
         /// <summary>A round face on the axis to centre the belt on: the mount's middle hole, or the pulley's flange.</summary>

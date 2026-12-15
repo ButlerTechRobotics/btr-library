@@ -25,6 +25,7 @@ src/
   AutoAssembler.cs    Shift+A: scans plate holes → plan card (motors, bearings, hex shafts, screws) → build in one undo
   Gears.cs            20DP gear families by bore (hex/SplineXS/Falcon/8mm key), C-C pair finder, build (hex mates + coplanar)
   Belts.cs            Pulley catalogue (HTD5/GT2, width, bore), exact belt length/C-C math, options, build (pulleys + generated belt)
+  Chains.cs           Sprocket catalogue (#25/#35, hex/SplineXS/Falcon/8mm key bores), whole-link chain options, build (+ generated chain)
   Hotkeys.cs          WH_KEYBOARD thread hook on SW's UI thread; acts only when the assembly graphics view has focus
   Preview3D.cs        3D preview: Mesh, MeshCache (%LOCALAPPDATA%\BtrLibrary\Previews), ModelViewer (software z-buffer renderer)
   Bridge.cs           Claude bridge: MCP server (HTTP on 127.0.0.1:47115/mcp), BridgeTools.cs = its tools, BridgeHost.cs = start/stop
@@ -78,9 +79,12 @@ two monitors (144 and 96 DPI), Avast installed.
   that an assembly is open first, and code should reuse `GetOpenDocumentByName(path)` before calling OpenDoc6.
 - **Open existing files hidden when the add-in edits them.** A visible `OpenDoc6` of an existing generated part, made
   inside Shift+A's build, crashed SOLIDWORKS with an access violation (2026-12-15). Opened hidden, the same file takes
-  a new configuration fine. Out-of-process probes can start their own SOLIDWORKS with
-  `Activator.CreateInstance(Type.GetTypeFromProgID("SldWorks.Application"))`, which keeps the user's session out of it.
-  Stop that process afterwards: it lingered after ExitApp.
+  a new configuration fine.
+- **`Activator.CreateInstance("SldWorks.Application")` attaches to a SOLIDWORKS that is already running.** It only
+  starts a separate copy when none is running. On 2026-12-15 a probe that meant to start its own copy hid the user's
+  window and built in their session (and would have called ExitApp on it). A probe that wants its own copy must first
+  check `Process.GetProcessesByName("SLDWORKS")` is empty and refuse otherwise. Stop that copy afterwards: it lingered
+  after ExitApp.
 - All SOLIDWORKS API calls happen on the UI thread (task pane event handlers). Background threads only for file IO / HTTP.
 - `DisplayWindowFromHandlex64` hosts the WinForms control — no COM-visible UserControl needed.
 - Theme must match the BTR web apps (CSS vars in btr-calc `index.html`): charcoal bar `#181818`, 325 blue `#0b3bbf`,
@@ -148,8 +152,19 @@ against the real API, so expect to debug these first:
   check the team's vendors); accept measured C − belt C in [−0.005", +0.020"]. 9 mm if any fits, else 15 mm. Belt
   part = Hardware.Belt: two nested arc+tangent loops (pitch −0.57/+1.0 mm HTD5, −0.38/+0.8 GT2) extruded to width, made
   at the MEASURED C so two concentric mates (belt inner arcs ↔ pulleys' biggest convex round = flange) don't fight;
-  then flush with pulley A's outer face. PlacePair re-collects geometry after EditRebuild3 (mates move parts, and
-  CompGeo is a snapshot). Auto-assembler: PairJob (gears or belt) with Choices/Builders; belt unticked where gears fit.
+  then seated in pulley A's groove (Belts.Groove = the two flange faces looking at each other, belt width + ≤4 mm apart).
+  PlacePair re-collects geometry after EditRebuild3 (mates move parts, and CompGeo is a snapshot).
+- **Chains** (Chains.cs, added 2026-12-15): pitch radius p/(2·sin(180°/N)), length via Belts.Length, whole links (even
+  preferred, odd = "+ half link"), same C window as belts. SplineXL plate sprockets are skipped (they need a hub). Chain
+  part = Hardware.Chain: two bands of side plates (pitch ± plate height/2), the measured tooth-plate thickness apart,
+  seated either side of sprocket A's teeth (Chains.TeethPlate = two faces looking away, ~tooth thickness apart).
+- **Axial placement on a motor** (Gears.NearPlate): distance mate from the plate's inner face to the part's OUTERMOST
+  face toward it (a hub if it has one), flipped if it lands on the wrong side. Using the nearest face failed for pulleys
+  (the hub went through the plate, 2026-12-15). Pulleys/sprockets line up by groove/tooth plate (PlacePair planeFace),
+  gears by their end faces.
+- **Plan card drives**: one PairJob per motor/shaft pair holding DriveKinds (Gears, Belt, Chain), each with only the
+  options that fit (Room check), sorted by ratio. The card shows a row per pair: tick, kind dropdown, option dropdown.
+  The target ratio picks the closest option of each row's kind (blank = biggest reduction); gears are the default kind.
 
 ## Claude bridge (added 2026-12-14, protocol tested, NOT yet tested inside SOLIDWORKS)
 
@@ -205,7 +220,7 @@ mates.log has `step:` lines before each risky call in the auto-assembler build; 
 
 ## Ideas queued
 
-Next for the FRCShaper tools: sprockets + generated chain, toothed belts, split 15 mm pulleys, tooth phasing / gear mates, gears from a layout sketch, belts/chain C-C, motor planetaries, config pills in the A popup.
+Next for the FRCShaper tools: toothed belts, split 15 mm pulleys, tooth phasing / gear mates, gears from a layout sketch, belts/chain C-C, motor planetaries, config pills in the A popup.
 
 FRC generators (box tube with 0.5" hole pattern, hex shaft, belt/chain C-C calculator), favorites/recents,
 more vendors (REV, Thrifty Bot, Swyft, AndyMark, hardware).

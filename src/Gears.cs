@@ -108,7 +108,8 @@ namespace BtrLibrary
         /// furthest along the axis, flush with each other. They still slide together along the shafts.
         /// </summary>
         public static string PlacePair(ISldWorks app, IModelDoc2 doc, LibraryItem ia, GearAxis a, LibraryItem ib, GearAxis b,
-                                       List<IComponent2> added, out CompGeo geoA, out CompGeo geoB, double gap = 0)
+                                       List<IComponent2> added, out CompGeo geoA, out CompGeo geoB, double gap = 0,
+                                       Func<CompGeo, Flat> planeFace = null)
         {
             var ca = Inserter.AddComponents(app, doc, ia, "", 1)[0]; added.Add(ca);
             string err = OnAxis(app, doc, ca, a, out geoA);
@@ -119,7 +120,10 @@ namespace BtrLibrary
             MateLog.Write("step: gears: rebuild after hex mates");
             doc.EditRebuild3();
             geoA = Geo.Collect(app, ca); geoB = Geo.Collect(app, cb);
-            var fa = SideFace(geoA, a.A); var fb = SideFace(geoB, a.A);
+            // The faces that must line up: for gears the end faces; for pulleys/sprockets the caller picks (groove or
+            // tooth plate), because a hub on one side would otherwise put the belt or chain on a slant.
+            var fa = planeFace != null ? planeFace(geoA) : SideFace(geoA, a.A);
+            var fb = planeFace != null ? planeFace(geoB) : SideFace(geoB, a.A);
             if (fa != null && fb != null && !Mater.Coincident(doc, fa.Ctx, fb.Ctx, swMateAlign_e.swMateAlignALIGNED))
                 err = err ?? "they aren't held in one plane";
 
@@ -149,9 +153,11 @@ namespace BtrLibrary
             {
                 MateLog.Write("step: pinion: read faces (attempt " + attempt + ")");
                 var g = Geo.Collect(app, gear);
-                // The gear face looking back at the plate, nearest to it.
+                // The part's outermost face toward the plate (a pulley's or sprocket's hub, if it has one): the one
+                // furthest back along the plate's normal. Not the nearest face where it happens to sit now: on a
+                // pulley that was the flange, the hub then went through the plate and both tries failed (2026-12-15).
                 var face = g.Flats.Where(f => V.Dot(f.N, inner.N) < -0.999)
-                                  .OrderBy(f => Math.Abs(V.Dot(V.Sub(f.P, inner.P), inner.N))).FirstOrDefault();
+                                  .OrderBy(f => V.Dot(f.P, inner.N)).FirstOrDefault();
                 if (face == null) return "pinion on, but no flat face on it to space it off the plate";
                 MateLog.Write("step: pinion: distance mate " + (gapM / In).ToString("0.000") + "in");
                 var mate = Mater.Distance(doc, inner.Ctx, face.Ctx, gapM, attempt == 1);
@@ -160,7 +166,7 @@ namespace BtrLibrary
                 doc.EditRebuild3();
                 var now = Geo.Collect(app, gear).Flats.Where(f => V.Dot(f.N, inner.N) < -0.999)
                               .Select(f => V.Dot(V.Sub(f.P, inner.P), inner.N)).DefaultIfEmpty(-1).Min();
-                if (now > 0) return null;                       // every face on the gearbox side of the plate: right
+                if (now > gapM * 0.5) return null;              // every face on the gearbox side of the plate: right
                 MateLog.Write("step: pinion: wrong side, deleting the mate");
                 Mater.Delete(doc, mate);                         // it went through the plate: try the other way
             }
@@ -180,6 +186,28 @@ namespace BtrLibrary
                 return Mater.Concentric(doc, ax.Center.Ctx, bore.Ctx) ? null : "the concentric mate on the motor failed";
             }
             return "no shaft to put the gear on";
+        }
+
+        /// <summary>
+        /// Two parallel faces square to <paramref name="axis"/>, the first at s1 and the second at s2 &gt; s1 (positions along
+        /// the axis), with s2 − s1 closest to <paramref name="want"/> (within <paramref name="tol"/>). <paramref name="facingIn"/>
+        /// true: the faces look at each other (empty space between them, e.g. a pulley's groove between its flanges);
+        /// false: they look away from each other (material between, e.g. a sprocket's tooth plate).
+        /// </summary>
+        internal static Tuple<Flat, Flat> FacePair(CompGeo g, double[] axis, double want, double tol, bool facingIn)
+        {
+            var lo = g.Flats.Where(f => V.Dot(f.N, axis) * (facingIn ? 1 : -1) > 0.999).ToList();
+            var hi = g.Flats.Where(f => V.Dot(f.N, axis) * (facingIn ? 1 : -1) < -0.999).ToList();
+            Tuple<Flat, Flat> best = null; double bestD = double.MaxValue;
+            foreach (var f1 in lo)
+                foreach (var f2 in hi)
+                {
+                    double s = V.Dot(V.Sub(f2.P, f1.P), axis);
+                    if (s <= 1e-5) continue;
+                    double d = Math.Abs(s - want);
+                    if (d <= tol && d < bestD) { bestD = d; best = Tuple.Create(f1, f2); }
+                }
+            return best;
         }
 
         internal static Flat SideFace(CompGeo g, double[] axis)

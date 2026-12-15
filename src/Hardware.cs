@@ -101,6 +101,22 @@ namespace BtrLibrary
         }
 
         /// <summary>
+        /// A roller chain as two bands of side plates (no rollers or pins) round sprockets of pitch radius r1 at the
+        /// origin and r2 at (c, 0), metres. The bands are <paramref name="gap"/> apart, which is the sprocket's tooth
+        /// thickness, so the teeth sit between them. Made at the real centre distance; the name says the link count.
+        /// </summary>
+        public static string Chain(ISldWorks app, ChainSize size, int links, string sprockets, double r1, double r2, double c, double gap)
+        {
+            double h = size.PlateHeightIn * In / 2, t = size.PlateThickIn * In;
+            Action<ISketchManager> band = sk => { Loop(sk, r1 - h, r2 - h, c); Loop(sk, r1 + h, r2 + h, c); };
+            return Ensure(app, $"Chain {size.Name} {links} links ({sprockets} at {Fmt(c / In)}, {Fmt(gap / In)} teeth)", doc =>
+            {
+                Extrude(doc, band, t, false);
+                Extrude(doc, band, t, false, t + gap);
+            });
+        }
+
+        /// <summary>
         /// A hexagon <paramref name="af"/> across the flats (m), centred on the origin, as six lines with corners at
         /// AF/sqrt(3). Not CreatePolygon: it always puts its point on a corner whatever its "inscribed" flag says, so
         /// a 0.5" shaft came out 0.433" across the flats (found 2026-12-14).
@@ -348,7 +364,7 @@ namespace BtrLibrary
         }
 
         /// <summary>Sketches on the Front plane and extrudes blind (reverse = toward -Z).</summary>
-        private static IFeature Extrude(IModelDoc2 doc, Action<ISketchManager> draw, double depth, bool reverse)
+        private static IFeature Extrude(IModelDoc2 doc, Action<ISketchManager> draw, double depth, bool reverse, double startOffset = 0)
         {
             var front = FrontPlane(doc) ?? throw new InvalidOperationException("The part template has no Front plane.");
             doc.ClearSelection2(true);
@@ -364,7 +380,7 @@ namespace BtrLibrary
             var feat = doc.FeatureManager.FeatureExtrusion2(true, false, reverse,
                 (int)swEndConditions_e.swEndCondBlind, 0, depth, 0,
                 false, false, false, false, 0, 0, false, false, false, false,
-                true, true, true, (int)swStartConditions_e.swStartSketchPlane, 0, false);
+                true, true, true, startOffset > 0 ? (int)swStartConditions_e.swStartOffset : (int)swStartConditions_e.swStartSketchPlane, startOffset, false);
             if (feat == null)
             {
                 try { sk.InsertSketch(true); } catch { }

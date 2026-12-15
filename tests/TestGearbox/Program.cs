@@ -10,7 +10,7 @@ internal static class Program
     const double IN = 0.0254;
 
     [STAThread]
-    static int Main(string[] args)
+    public static int Main(string[] args)
     {
         string folder = args.Length > 0 ? args[0] : Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.MyDocuments), "BTR Test Gearbox");
         // Optional name prefix: SOLIDWORKS won't open two files with the same name, so a second copy needs other names.
@@ -20,6 +20,13 @@ internal static class Program
         ISldWorks app;
         try { app = (ISldWorks)Marshal.GetActiveObject("SldWorks.Application"); }
         catch { Console.WriteLine("SOLIDWORKS isn't running."); return 1; }
+        return Run(app, folder, pre);
+    }
+
+    /// <summary>Builds the gearbox in <paramref name="app"/> (a probe can pass its own background SOLIDWORKS).</summary>
+    public static int Run(ISldWorks app, string folder, string pre)
+    {
+        Directory.CreateDirectory(folder);
 
         string partTpl = app.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swDefaultTemplatePart);
         string asmTpl = app.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swDefaultTemplateAssembly);
