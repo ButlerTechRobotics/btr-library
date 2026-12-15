@@ -113,7 +113,7 @@ namespace BtrLibrary
                 if (h.Bore == target.Bore) continue;
                 double bore = h.Bore ? h.AF : target.AF, shaft = h.Bore ? target.AF : h.AF;
                 double gap = bore - shaft;                   // bore must be the same size or a bit bigger
-                if (gap < -0.0003 || gap > 0.0025) continue;
+                if (gap < -0.0003 || gap > 0.0005) continue;   // real hex fits are ~0.002"; 0.02" max
                 if (Math.Abs(gap) < bestErr) { bestErr = Math.Abs(gap); best = h; }
             }
             if (best == null)

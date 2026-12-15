@@ -75,7 +75,9 @@ namespace BtrLibrary
             Ensure(app, $"Hex Shaft {Fmt(afIn)} x {Fmt(lengthIn)}", doc =>
                 Extrude(doc, sk =>
                 {
-                    sk.CreatePolygon(0, 0, 0, afIn * In / 2, 0, 0, 6, true);
+                    // inscribed = false: the circle is INSIDE the hexagon, so afIn is across the flats. (true made a
+                    // 0.5" shaft 0.433" across the flats, which rattled in 0.501" bores; found 2026-12-14.)
+                    sk.CreatePolygon(0, 0, 0, afIn * In / 2, 0, 0, 6, false);
                     sk.CreateCircleByRadius(0, 0, 0, 0.159 * In / 2);
                 }, lengthIn * In, false));
 

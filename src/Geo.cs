@@ -389,8 +389,17 @@ namespace BtrLibrary
                                    V.Dot(nb.P, nb.N) + s * af / 2,
                                    V.Dot(seed.P, axis));
                     if (c == null) continue;
-                    // Opposite face must be equally far on the other side.
-                    if (Math.Abs(V.Dot(V.Sub(c, opp.P), opp.N) - s * af / 2) > 1e-4) continue;
+                    // All SIX sides must be there, each AF/2 from the centre: three of them can line up by chance
+                    // (a 50T gear's pocket walls gave seven fake "hex bores", 2026-12-14).
+                    bool all = true;
+                    var side = V.Cross(axis, seed.N);
+                    for (int k = 0; k < 6 && all; k++)
+                    {
+                        double th = k * Math.PI / 3;
+                        var dir = V.Add(V.Mul(seed.N, Math.Cos(th)), V.Mul(side, Math.Sin(th)));
+                        all = flats.Exists(f => V.Dot(f.N, dir) > 0.9995 && Math.Abs(V.Dot(V.Sub(c, f.P), f.N) - s * af / 2) < 1e-4);
+                    }
+                    if (!all) continue;
                     return new Hex { F1 = seed, F2 = nb, C = c, A = axis, AF = af, Bore = bore };
                 }
             }
