@@ -173,7 +173,17 @@ against the real API, so expect to debug these first:
   options that fit (Room check), sorted by ratio. The card shows a row per pair: tick, kind dropdown, option dropdown.
   The target ratio picks the closest option of each row's kind (blank = biggest reduction); gears are the default kind.
 
-## Claude bridge (added 2026-12-14, protocol tested, NOT yet tested inside SOLIDWORKS)
+## Claude bridge (added 2026-12-14, verified inside SOLIDWORKS 2026-12-15, all but mate-to-selection)
+
+Verified 2026-12-15 by calling 127.0.0.1:47115 with the HKCU token: 401 without it, initialize, tools/list (9 tools),
+solidworks_status, list_components, get_selection, search_library, gear_pairs, belt_options, new_document and
+insert_part (bearing at the origin; the argument is `part`, a library path or exact name, not a search). On this PC
+the `claude` CLI isn't installed (desktop app only), so the pane's setup command can't run here: btr-solidworks was
+added straight to `~/.claude.json` › mcpServers (type http, url, Authorization header).
+run_csharp verified the same day through the connected tools (return value, log, C# 5 compile errors). It now makes
+the document that was active before the code ran active again: closing a window the code opened let SOLIDWORKS
+activate the window behind it, and a concept block went into the wrong assembly.
+
 
 Goal: a SOLIDWORKS version of JosephTLockwood/Cortex, which builds rough FRC robot concepts in Onshape by driving the web
 page through Claude in Chrome. A desktop app can't be driven that way, so the add-in serves MCP itself.
@@ -195,7 +205,16 @@ page through Claude in Chrome. A desktop app can't be driven that way, so the ad
   (plates, tube, master sketch) as real tools instead of run_csharp; poses as configurations; plate DXF export.
   Check BTR Blockout first, since it may already cover the rough-geometry part.
 
-## BTR Cortex plugin (added 2026-12-14, written, NOT yet run end to end)
+## BTR Cortex plugin (added 2026-12-14; /concept run end to end in SOLIDWORKS 2026-12-15)
+
+2026-12-15: installed on the dev PC through `~/.claude/settings.json` (`extraKnownMarketplaces.btr` = directory source
+pointing at this repo, `enabledPlugins["btr-cortex@btr"]`; no `claude` CLI here). /concept was then followed step by
+step on a TEST game (made-up rules) and an elevator-arm brief in a scratch work folder: 4 blocks, frame fixed, three
+poses measured, saved in stow, concept file with numbers block written. Measured poses matched the hand numbers to
+0.01". Concepts now get real mates (pattern 3: fixed structure, sliders with a limit distance, hinges through
+pivot holes with a limit angle), and poses are set through the limit mates' D1 values (3b): once mated, setting
+Transform2 is undone by the rebuild. The slider's limit distance solved below the frame until flip = true. Not yet run: setup, kickoff, brief, compare,
+detail, checklist, calc as real slash commands.
 
 `plugin/` is a Claude Code plugin (`btr-cortex`), listed by the repo-root `.claude-plugin/marketplace.json` (marketplace
 `btr`, so `/plugin install btr-cortex@btr`). Skills: setup, kickoff, brief, concept, compare, detail, checklist, calc.
@@ -203,10 +222,9 @@ They hand off through Markdown files in the team's work folder (`plugin/referenc
 `games/<game>/game.md`, `ideas.md`, `briefs/`, `concepts/` with a fenced `numbers` block that compare reads,
 `decisions.md`, `mechanisms/`). Our own skills, modelled on Cortex's flow, not copied from it.
 - SOLIDWORKS work goes through the bridge tools. Concept geometry uses `run_csharp` with the snippets in
-  `plugin/reference/solidworks-patterns.md` (block part made hidden like Hardware.Ensure, AddComponent5, pose by
-  setting Transform2, measure with GetBox). They all compile under the bridge's C# 5 compiler (checked 2026-12-14
-  through tests/BridgeTest) but have never run in SOLIDWORKS. The pose matrix's row/column order is a guess; if arms
-  swing the wrong way, transpose it. Robot axes: +X forward, +Y up, +Z left, origin = frame centre on the floor.
+  `plugin/reference/solidworks-patterns.md` (block part in a visible new window, AddComponent5, pose by setting
+  Transform2, measure with GetBox). All four ran in SOLIDWORKS on 2026-12-15; the pose matrix is right (arm tip landed
+  exactly where calculated). Robot axes: +X forward, +Y up, +Z left, origin = frame centre on the floor.
 - Next: bridge tools `add_block` / `set_pose` / `measure` to replace the snippets once proven; a SessionStart hook if
   useful; motor numbers in `plugin/reference/motors.md` need checking against vendor sheets.
 

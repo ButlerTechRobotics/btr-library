@@ -39,13 +39,15 @@ it (BTR pane › ⋯ › Claude bridge › Allow Claude to run code), and stop a
 1. `new_document` with type `assembly`, then pattern 1 to save it as
    `<cad_folder>/<game>/concepts/<name>/<name>.SLDASM`.
 2. Add blocks with pattern 2, one `run_csharp` call per block, in the robot coordinates the patterns file
-   defines. Suggested colours: frame charcoal (0.1, 0.1, 0.1), bumpers 325 blue (0.04, 0.23, 0.75), mechanisms 144 orange
-   (0.95, 0.42, 0.11), game piece yellow. Typical blocks: frame (bumper-to-bumper footprint, about 6" tall), each
-   elevator stage, each arm, the intake, one game piece where the robot holds it.
-3. Fix the frame block. Leave moving blocks free.
-4. For each pose, move the moving blocks with pattern 3 (arms) or its elevator variant, then measure with
-   pattern 4. If the measurement disagrees with your hand numbers by more than about 1", find out why (a wrong pivot,
-   a block put in the wrong place) and fix whichever is wrong.
+   defines. Blocks that pivot, or carry a pivot, get a pivot hole (2b). Suggested colours: frame charcoal
+   (0.1, 0.1, 0.1), bumpers 325 blue (0.04, 0.23, 0.75), mechanisms 144 orange (0.95, 0.42, 0.11), game piece
+   yellow. Typical blocks: frame (bumper-to-bumper footprint, about 6" tall), each elevator stage, each arm, the
+   intake, one game piece where the robot holds it.
+3. Fix the frame and the structural blocks. Mate the moving ones with pattern 3: sliders (with their travel as a
+   limit) and hinges (with their angle range as a limit). Measure the home pose to check nothing moved.
+4. For each pose, set the limit mates' values with pattern 3b, then measure with pattern 4 and the arm-tip point.
+   If the measurement disagrees with your hand numbers by more than about 1", find out why (a wrong pivot,
+   a block put in the wrong place, a mate solved on the wrong side) and fix whichever is wrong.
 5. Leave the assembly in the **stow** pose. Save it (`doc.Save3` in a short `run_csharp`, or ask the user to press Ctrl+S).
 
 If a pattern fails, read the error, fix the snippet, and carry on. Tell the user what you changed so the patterns
@@ -58,8 +60,9 @@ file can be corrected.
 3. **Rule checks**: PASS / FAIL / CHECK with rule numbers from game.md.
 4. **Poses**: a table: pose, what moved (angle, lift), end effector height and reach, extension past the frame.
 5. **Arithmetic**: the working from step 1, short.
-6. **SOLIDWORKS**: the assembly path, the block list with their home centres and pivots (so a later run can move
-   them again), and which numbers were measured vs worked out by hand.
+6. **SOLIDWORKS**: the assembly path, the block list with their home centres and pivots, the mates and the names
+   of their driving values (`D1@LimitDistance1` …) so a later run can pose it again, and which numbers were
+   measured vs worked out by hand.
 7. **Risks**: the two or three things most likely to make it not work.
 
 Report the numbers block and any FAIL to the user.
