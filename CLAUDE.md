@@ -72,6 +72,10 @@ two monitors (144 and 96 DPI), Avast installed.
   SOLIDWORKS 2026 (RPC_E_SERVERFAULT in CreateCenterRectangle, then a crash dump, 2026-12-14). Generated parts
   (Hardware.Ensure) are built in a visible window with `DisplayWhenAdded = false`. The user's doc is re-activated
   before the temp part is closed. Opening EXISTING files hidden (insert, STEP conversion, previews) is fine.
+- **Close documents by full path, and never close the last open document from an external probe.** `CloseDoc(GetTitle())`
+  silently left a new part open, and `OpenDoc6` on a file that is already open threw RPC_E_SERVERFAULT. Closing the
+  only open document from another process hung SOLIDWORKS until it was killed (twice on 2026-12-15). Probes must check
+  that an assembly is open first, and code should reuse `GetOpenDocumentByName(path)` before calling OpenDoc6.
 - All SOLIDWORKS API calls happen on the UI thread (task pane event handlers). Background threads only for file IO / HTTP.
 - `DisplayWindowFromHandlex64` hosts the WinForms control — no COM-visible UserControl needed.
 - Theme must match the BTR web apps (CSS vars in btr-calc `index.html`): charcoal bar `#181818`, 325 blue `#0b3bbf`,
