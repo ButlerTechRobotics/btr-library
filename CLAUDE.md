@@ -26,6 +26,9 @@ src/
   Gears.cs            20DP gear families by bore (hex/SplineXS/Falcon/8mm key), C-C pair finder, build (hex mates + coplanar)
   Belts.cs            Pulley catalogue (HTD5/GT2, width, bore), exact belt length/C-C math, options, build (pulleys + generated belt)
   Chains.cs           Sprocket catalogue (#25/#35, hex/SplineXS/Falcon/8mm key bores), whole-link chain options, build (+ generated chain)
+  Lighten.cs          BTR Lighten pocket engine (port of btr-lighten pockets.js, GEOS → Clipper2): walls, rib patterns, spokes, fillets, FitArcs
+  LightenSw.cs        Lighten in SOLIDWORKS: read the selected flat face (loops → 2D frame), sketch pockets on it, one through-all cut
+  LightenCard.cs      Lighten settings card with live 2D preview (click a hole to drop its wall)
   Hotkeys.cs          WH_KEYBOARD thread hook on SW's UI thread; acts only when the assembly graphics view has focus
   Preview3D.cs        3D preview: Mesh, MeshCache (%LOCALAPPDATA%\BtrLibrary\Previews), ModelViewer (software z-buffer renderer)
   Bridge.cs           Claude bridge: MCP server (HTTP on 127.0.0.1:47115/mcp), BridgeTools.cs = its tools, BridgeHost.cs = start/stop
@@ -221,6 +224,17 @@ They hand off through Markdown files in the team's work folder (`plugin/referenc
 Fasteners picks the shortest stock screw that reaches through the nut and the nearest stock spacer. #4-40 falls back to
 the generic generated hardware. Verified 2026-12-15: Shift+A on the test gearbox built 9/9 items, 18 parts, 4 bolts.
 mates.log has `step:` lines before each risky call in the auto-assembler build; when SW crashes, the last line names the call.
+
+## BTR Lighten (added 2026-12-15, verified in SOLIDWORKS on a Test Gearbox plate)
+
+⋯ › "Lighten selected face…" in a PART (not an assembly): select the plate's flat face first. Lighten.cs follows
+btr-lighten's pockets.js step for step, on Clipper2 (NuGet, `Clipper2Lib.dll` shipped next to the DLL and in the
+installer) instead of GEOS. Units: mm in the face's 2D frame (x = longest straight outline edge, origin = outline box
+centre). Edges are sampled with ICurve.Evaluate2 over the edge's own UMin..UMax (reversed if !Sense), not GetTessPts.
+Pocket outlines go through FitArcs (rounded corners back to 3-point arcs), are sketched on the face (AddToDB) via
+sketch.ModelToSketchTransform, then FeatureCut4 through all (retried flipped), named "BTR Lighten", one undo step.
+Offline check (scratchpad LightenProbe, the web app's demo plate): isogrid 36 pockets 57% removed in ~150 ms; all six
+patterns render right. Settings remembered in HKCU `Lighten`. Not done yet: custom ribs, X/Y pattern shift.
 
 ## Ideas queued
 

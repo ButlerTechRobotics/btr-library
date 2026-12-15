@@ -44,6 +44,8 @@ VersionInfoProductName=BTR Library for SOLIDWORKS
 Source: "{#SourceDir}\BtrLibrary.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\SolidWorks.Interop.*.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\library.json"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\hardware.json"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\Clipper2Lib.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\previews\*.mesh"; DestDir: "{app}\previews"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\src\Assets\icon.ico"; DestDir: "{app}"; Flags: ignoreversion
 
