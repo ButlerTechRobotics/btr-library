@@ -14,10 +14,24 @@ namespace BtrLibrary
         public Flat NutFace;        // face the nut sits on
         public Flat GapStart;       // face the spacer starts from (null = no spacer)
         public double GripIn, LengthIn, GapIn;
+        public Stock ScrewStock, SpacerStock;     // McMaster stock items (null: generic generated hardware)
 
-        public string Describe() =>
-            $"{Size.Name} x {Hardware.Fmt(LengthIn).Replace("in", "\"")} SHCS + Nylock nut" +
-            (GapIn > 0 ? $" + {Hardware.Fmt(GapIn).Replace("in", "\"")} spacer" : "");
+        public string Describe()
+        {
+            if (ScrewStock == null)
+                return $"{Size.Name} x {Hardware.Fmt(LengthIn).Replace("in", "\"")} SHCS + Nylock nut" +
+                       (GapIn > 0 ? $" + {Hardware.Fmt(GapIn).Replace("in", "\"")} spacer" : "");
+            var nut = McMaster.Nuts[McMaster.Key(Size)];
+            string s = $"{Size.Name} x {Hardware.Frac(ScrewStock.LengthIn)}\" button head + locknut";
+            string pns = ScrewStock.Pn + ", " + nut.Pn;
+            if (SpacerStock != null)
+            {
+                s += $" + {Hardware.Frac(SpacerStock.LengthIn)}\" spacer";
+                if (Math.Abs(SpacerStock.LengthIn - GapIn) > 0.01) s += $" (gap is {GapIn:0.###}\")";
+                pns += ", " + SpacerStock.Pn;
+            }
+            return s + $"   (McMaster {pns})";
+        }
     }
 
     /// <summary>
@@ -55,6 +69,7 @@ namespace BtrLibrary
         public static BoltJob PlanOne(Round hole, Flat head, Sel far, out string why)
         {
             why = null;
+            bool catalogue = McMaster.Ready;              // loads hardware.json (real head/nut sizes) before they're read
             var size = ScrewSize.ForHole(hole.DiaIn);
             if (size == null) { why = $"a {hole.DiaIn:0.###}\" hole isn't a #4, #8, #10 or 1/4\" clearance hole"; return null; }
 
@@ -85,6 +100,15 @@ namespace BtrLibrary
             }
 
             double need = grip + size.NutH + ThreadPastNut;
+            if (catalogue && McMaster.Screws.ContainsKey(McMaster.Key(size)))
+            {
+                // The team's McMaster hardware: stock screw lengths and spacer lengths with part numbers.
+                job.ScrewStock = McMaster.ScrewFor(size, need);
+                if (job.ScrewStock == null) { why = $"needs a {size.Name} screw longer than McMaster's longest ({need:0.##}\")"; return null; }
+                job.LengthIn = job.ScrewStock.LengthIn;
+                if (job.GapStart != null) job.SpacerStock = McMaster.SpacerFor(size, job.GapIn);
+                return job;
+            }
             job.LengthIn = Array.Find(ScrewSize.Lengths, l => l >= need - 1e-6);
             if (job.LengthIn == 0) { why = $"needs a screw longer than 6\" ({need:0.##}\")"; return null; }
             return job;
@@ -99,17 +123,22 @@ namespace BtrLibrary
                 try
                 {
                     string err = null;
-                    var screw = Inserter.AddFile(app, doc, Hardware.Screw(app, j.Size, j.LengthIn), "", 1)[0];
+                    bool mc = j.ScrewStock != null;
+                    var sp1 = mc ? Hardware.McScrew(app, j.Size, j.ScrewStock) : new Hardware.HwPart { Path = Hardware.Screw(app, j.Size, j.LengthIn), Config = "" };
+                    var screw = Inserter.AddFile(app, doc, sp1.Path, sp1.Config, 1)[0];
                     added.Add(screw);
                     err = Mater.IntoHole(doc, Geo.Collect(app, screw), j.Hole, j.HeadFace) ?? err;
 
-                    var nut = Inserter.AddFile(app, doc, Hardware.Nut(app, j.Size), "", 1)[0];
+                    var np = mc ? Hardware.McNut(app, j.Size) : new Hardware.HwPart { Path = Hardware.Nut(app, j.Size), Config = "" };
+                    var nut = Inserter.AddFile(app, doc, np.Path, np.Config, 1)[0];
                     added.Add(nut);
                     err = Mater.BoreOnAxis(doc, Geo.Collect(app, nut), j.Hole, j.NutFace, swMateAlign_e.swMateAlignANTI_ALIGNED) ?? err;
 
                     if (j.GapStart != null)
                     {
-                        var sp = Inserter.AddFile(app, doc, Hardware.Spacer(app, j.Size, j.GapIn), "", 1)[0];
+                        var spp = mc && j.SpacerStock != null ? Hardware.McSpacer(app, j.Size, j.SpacerStock)
+                                                              : new Hardware.HwPart { Path = Hardware.Spacer(app, j.Size, j.GapIn), Config = "" };
+                        var sp = Inserter.AddFile(app, doc, spp.Path, spp.Config, 1)[0];
                         added.Add(sp);
                         err = Mater.BoreOnAxis(doc, Geo.Collect(app, sp), j.Hole, j.GapStart, swMateAlign_e.swMateAlignANTI_ALIGNED) ?? err;
                     }

@@ -46,6 +46,9 @@ namespace BtrLibrary
                     AutoAssemble = () => pane.AutoAssemble(),
                 };
                 BridgeHost.Attach(_app, _pane);
+                // Load the McMaster hardware catalogue now: it sets ScrewSize's head/nut/spacer sizes, which the
+                // planners read before they ever build a part.
+                if (!McMaster.Ready && McMaster.LoadError != null) System.Diagnostics.Debug.WriteLine(McMaster.LoadError);
             }
             catch (Exception ex)
             {

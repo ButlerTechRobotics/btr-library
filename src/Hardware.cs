@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using SolidWorks.Interop.sldworks;
 using SolidWorks.Interop.swconst;
 
@@ -131,6 +133,144 @@ namespace BtrLibrary
             return r.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "in";
         }
 
+
+        // ---------------------------------------------------------------- McMaster-Carr parts (configurable)
+
+        /// <summary>A part file and the configuration to insert.</summary>
+        internal sealed class HwPart { public string Path, Config, Pn; }
+
+        /// <summary>18-8 button head screw: one file per size, a configuration per stock length named
+        /// "0.5in (92949A265)", with PartNo/Description/Vendor/Material properties for the BOM.</summary>
+        public static HwPart McScrew(ISldWorks app, ScrewSize s, Stock st)
+        {
+            var sc = McMaster.Screws[McMaster.Key(s)];
+            string path = Path.Combine(Folder, $"BHCS {s.FileTag} 18-8 (McMaster {sc.Family}).SLDPRT");
+            string cfg = $"{Fmt(st.LengthIn)} ({st.Pn})";
+            EnsureConfig(app, path, cfg, st.LengthIn, doc =>
+            {
+                var len = Extrude(doc, sk => sk.CreateCircleByRadius(0, 0, 0, s.Major * In / 2), st.LengthIn * In, false);
+                Extrude(doc, sk => sk.CreateCircleByRadius(0, 0, 0, sc.HeadDia * In / 2), sc.HeadHeight * In, true);
+                return len;
+            }, Props(st.Pn, $"Button head hex drive screw, {s.Name} x {Frac(st.LengthIn)}\", {sc.Material}", sc.Material));
+            return new HwPart { Path = path, Config = cfg, Pn = st.Pn };
+        }
+
+        /// <summary>18-8 nylon-insert locknut: one file per size, one configuration named by its part number.</summary>
+        public static HwPart McNut(ISldWorks app, ScrewSize s)
+        {
+            var n = McMaster.Nuts[McMaster.Key(s)];
+            string path = Path.Combine(Folder, $"Locknut {s.FileTag} 18-8 nylon-insert (McMaster {n.Pn}).SLDPRT");
+            EnsureConfig(app, path, n.Pn, double.NaN, doc =>
+            {
+                Extrude(doc, sk => { Hexagon(sk, n.Af * In); sk.CreateCircleByRadius(0, 0, 0, s.Major * In / 2); }, n.Height * In, false);
+                return null;
+            }, Props(n.Pn, $"Nylon-insert locknut, {s.Name}, {n.Material}", n.Material));
+            return new HwPart { Path = path, Config = n.Pn, Pn = n.Pn };
+        }
+
+        /// <summary>Aluminum round spacer: one file per size, a configuration per stock length.</summary>
+        public static HwPart McSpacer(ISldWorks app, ScrewSize s, Stock st)
+        {
+            var sp = McMaster.Spacers[McMaster.Key(s)];
+            string path = Path.Combine(Folder, $"Spacer {s.FileTag} aluminum {Fmt(sp.Od)} OD (McMaster 92510A).SLDPRT");
+            string cfg = $"{Fmt(st.LengthIn)} ({st.Pn})";
+            EnsureConfig(app, path, cfg, st.LengthIn, doc =>
+                Extrude(doc, sk =>
+                {
+                    sk.CreateCircleByRadius(0, 0, 0, sp.Od * In / 2);
+                    sk.CreateCircleByRadius(0, 0, 0, sp.Id * In / 2);
+                }, st.LengthIn * In, false),
+                Props(st.Pn, $"Unthreaded round spacer, {Frac(sp.Od)}\" OD x {Frac(st.LengthIn)}\" long, for {s.Name}, {sp.Material}", sp.Material));
+            return new HwPart { Path = path, Config = cfg, Pn = st.Pn };
+        }
+
+        private static Dictionary<string, string> Props(string pn, string desc, string material) => new Dictionary<string, string>
+        {
+            { "PartNo", pn }, { "Description", desc }, { "Vendor", "McMaster-Carr" }, { "Material", material },
+        };
+
+        /// <summary>
+        /// Makes sure <paramref name="path"/> exists and has configuration <paramref name="cfg"/>. A new file is built
+        /// with <paramref name="build"/> (which returns the feature whose depth is the length, or null), and its first
+        /// configuration is named <paramref name="cfg"/>. An existing file gets the configuration added with the
+        /// length set in that configuration only. Configurations already there are found without opening the file.
+        /// Built/edited in a normal window (see the hidden-sketch rule), with the user's document re-activated before
+        /// the part is closed.
+        /// </summary>
+        private static void EnsureConfig(ISldWorks app, string path, string cfg, double lengthIn, Func<IModelDoc2, IFeature> build,
+                                         Dictionary<string, string> props)
+        {
+            bool exists = File.Exists(path);
+            if (exists && app.GetConfigurationNames(path) is object names
+                && ((names as string[]) ?? (names as object[])?.Cast<string>().ToArray() ?? new string[0]).Contains(cfg))
+                return;
+
+            string active = (app.ActiveDoc as IModelDoc2)?.GetTitle();
+            IModelDoc2 doc;
+            if (!exists)
+            {
+                string template = app.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swDefaultTemplatePart);
+                if (string.IsNullOrEmpty(template) || !File.Exists(template))
+                    throw new InvalidOperationException(
+                        "SOLIDWORKS has no default part template, so BTR can't make hardware. Set one in Tools > Options > Default Templates.");
+                doc = app.NewDocument(template, 0, 0, 0) as IModelDoc2;
+            }
+            else
+            {
+                int oe = 0, ow = 0;
+                doc = app.OpenDoc6(path, (int)swDocumentTypes_e.swDocPART, (int)swOpenDocOptions_e.swOpenDocOptions_Silent, "", ref oe, ref ow) as IModelDoc2;
+            }
+            if (doc == null) throw new InvalidOperationException("SOLIDWORKS couldn't open or make " + Path.GetFileName(path) + ".");
+
+            try
+            {
+                if (!exists)
+                {
+                    var len = build(doc);
+                    if (len != null) len.Name = "Length";
+                    if (doc.GetActiveConfiguration() is IConfiguration first) first.Name = cfg;
+                }
+                else
+                {
+                    if (doc.ConfigurationManager.AddConfiguration2(cfg, "", "", 0, "", "", true) == null)
+                        throw new InvalidOperationException($"Couldn't add configuration {cfg} to {Path.GetFileName(path)}.");
+                    doc.ShowConfiguration2(cfg);
+                    if (!double.IsNaN(lengthIn))
+                    {
+                        var dim = (((doc as IPartDoc)?.FeatureByName("Length") as IFeature)?.GetFirstDisplayDimension() as IDisplayDimension)?.GetDimension2(0);
+                        if (dim == null) throw new InvalidOperationException($"{Path.GetFileName(path)} has no Length feature to size.");
+                        dim.SetSystemValue3(lengthIn * In, (int)swSetValueInConfiguration_e.swSetValue_InSpecificConfigurations, new[] { cfg });
+                    }
+                }
+                var cpm = doc.Extension.CustomPropertyManager[cfg];
+                foreach (var kv in props)
+                    cpm.Add3(kv.Key, (int)swCustomInfoType_e.swCustomInfoText, kv.Value, (int)swCustomPropertyAddOption_e.swCustomPropertyReplaceValue);
+                doc.ForceRebuild3(false);
+                int e = 0, w = 0;
+                bool ok = exists
+                    ? doc.Save3((int)swSaveAsOptions_e.swSaveAsOptions_Silent, ref e, ref w)
+                    : doc.Extension.SaveAs(path, (int)swSaveAsVersion_e.swSaveAsCurrentVersion, (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, ref e, ref w);
+                if (!ok) throw new InvalidOperationException($"Couldn't save {Path.GetFileName(path)} (error {e}).");
+            }
+            finally
+            {
+                if (active != null) Inserter.EnsureActive(app, active);
+                app.CloseDoc(exists ? path : doc.GetTitle());
+            }
+        }
+
+        /// <summary>1.5 → "1-1/2", 0.375 → "3/8" (to 1/64").</summary>
+        public static string Frac(double inches)
+        {
+            int whole = (int)Math.Floor(inches + 1e-9);
+            int n = (int)Math.Round((inches - whole) * 64);
+            if (n == 64) { whole++; n = 0; }
+            int d = 64;
+            while (n > 0 && n % 2 == 0) { n /= 2; d /= 2; }
+            if (n == 0) return whole.ToString();
+            return (whole > 0 ? whole + "-" : "") + n + "/" + d;
+        }
+
         // ---------------------------------------------------------------- building
 
         public static string Folder
@@ -190,7 +330,7 @@ namespace BtrLibrary
         }
 
         /// <summary>Sketches on the Front plane and extrudes blind (reverse = toward -Z).</summary>
-        private static void Extrude(IModelDoc2 doc, Action<ISketchManager> draw, double depth, bool reverse)
+        private static IFeature Extrude(IModelDoc2 doc, Action<ISketchManager> draw, double depth, bool reverse)
         {
             var front = FrontPlane(doc) ?? throw new InvalidOperationException("The part template has no Front plane.");
             doc.ClearSelection2(true);
@@ -212,6 +352,7 @@ namespace BtrLibrary
                 try { sk.InsertSketch(true); } catch { }
                 throw new InvalidOperationException("SOLIDWORKS couldn't build the hardware part.");
             }
+            return feat as IFeature;
         }
 
         /// <summary>The first reference plane in the tree is Front in every template, whatever the language.</summary>

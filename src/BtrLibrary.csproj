@@ -37,6 +37,7 @@
 
     <!-- The parts list ships next to the DLL; Sync downloads everything in it. -->
     <None Include="..\manifest\library.json" Link="library.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\manifest\hardware.json" Link="hardware.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- Shared 3D previews (⋯ › Export previews for sharing). Sync uses these when the built-in parts list is used. -->
     <None Include="..\manifest\previews\*.mesh" Link="previews\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
 
