@@ -173,7 +173,14 @@ against the real API, so expect to debug these first:
   options that fit (Room check), sorted by ratio. The card shows a row per pair: tick, kind dropdown, option dropdown.
   The target ratio picks the closest option of each row's kind (blank = biggest reduction); gears are the default kind.
 
-## Claude bridge (added 2026-12-14, protocol tested, NOT yet tested inside SOLIDWORKS)
+## Claude bridge (added 2026-12-14, verified inside SOLIDWORKS 2026-12-15 except run_csharp and mate-to-selection)
+
+Verified 2026-12-15 by calling 127.0.0.1:47115 with the HKCU token: 401 without it, initialize, tools/list (9 tools),
+solidworks_status, list_components, get_selection, search_library, gear_pairs, belt_options, new_document and
+insert_part (bearing at the origin; the argument is `part`, a library path or exact name, not a search). On this PC
+the `claude` CLI isn't installed (desktop app only), so the pane's setup command can't run here: btr-solidworks was
+added straight to `~/.claude.json` › mcpServers (type http, url, Authorization header).
+
 
 Goal: a SOLIDWORKS version of JosephTLockwood/Cortex, which builds rough FRC robot concepts in Onshape by driving the web
 page through Claude in Chrome. A desktop app can't be driven that way, so the add-in serves MCP itself.
