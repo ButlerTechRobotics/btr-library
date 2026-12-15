@@ -114,6 +114,7 @@ namespace BtrLibrary
                     cands.Add(e);
                 }
             if (cands.Count == 0 || m.Face == null) return "couldn't find the motor's mounting face";
+            cands = Rank(motor, center, cands, m.Center.R);
             MateLog.Write($"motor: {ringHoles.Count} bolt hole(s) on the {m.CircleIn:0.###}\" circle, {cands.Count} candidate face(s)");
 
             if (!Mater.Concentric(doc, m.Center.Ctx, center.Ctx)) return "the centre mate failed";
@@ -148,6 +149,55 @@ namespace BtrLibrary
             if (!Mater.Concentric(doc, m.BoltHole.Ctx, bolt.Ctx))
                 return "on, but its bolt holes aren't lined up (turn it by hand)";
             return null;
+        }
+
+        /// <summary>
+        /// Orders mounting-face candidates from the part's own geometry: what sticks out past a face (on its outward
+        /// side) has to fit through the plate's middle hole, and of those the face with the MOST sticking out wins:
+        /// the shaft (~1") beats a rear cap (~0.25"), and a face inside the body loses because the can crosses it.
+        /// Works in part space on face boxes, so it needs the motor's axis along a part axis (vendor models are);
+        /// otherwise the order is left alone and the reach check alone decides.
+        /// </summary>
+        private static List<Flat> Rank(IComponent2 motor, Round center, List<Flat> cands, double holeR)
+        {
+            try
+            {
+                if (!(center.Face?.GetSurface() is ISurface cs) || !cs.IsCylinder()) return cands;
+                var cp = (double[])cs.CylinderParams;              // origin xyz, axis xyz, radius (part space)
+                int k = -1;
+                for (int i = 0; i < 3; i++) if (Math.Abs(cp[3 + i]) > 0.99) k = i;
+                if (k < 0) { MateLog.Write("motor: axis isn't along a part axis, can't rank faces"); return cands; }
+                int u = (k + 1) % 3, w = (k + 2) % 3;
+
+                var boxes = new List<double[]>();
+                if (motor.GetModelDoc2() is IPartDoc part && part.GetBodies2((int)swBodyType_e.swSolidBody, true) is object[] bodies)
+                    foreach (IBody2 b in bodies)
+                        foreach (IFace2 f in (object[])b.GetFaces())
+                            if (f.GetBox() is double[] fb) boxes.Add(fb);
+                if (boxes.Count == 0) return cands;
+
+                var scored = new List<Tuple<Flat, double, bool>>();
+                foreach (var c in cands)
+                {
+                    if (!(c.Face?.GetBox() is double[] cb) || !(c.Face.Normal is double[] n)) { scored.Add(Tuple.Create(c, 0.0, false)); continue; }
+                    double plane = (cb[k] + cb[k + 3]) / 2, s = Math.Sign(n[k]);
+                    double stick = 0, rMax = 0;
+                    foreach (var b in boxes)
+                    {
+                        double past = s > 0 ? b[k + 3] - plane : plane - b[k];
+                        if (past < 0.0005) continue;                     // nothing of this face past the plane
+                        stick = Math.Max(stick, past);
+                        double r = Math.Max(Math.Max(Math.Abs(b[u] - cp[u]), Math.Abs(b[u + 3] - cp[u])),
+                                            Math.Max(Math.Abs(b[w] - cp[w]), Math.Abs(b[w + 3] - cp[w])));
+                        rMax = Math.Max(rMax, r);
+                    }
+                    bool fits = stick > 0.1 * In && rMax <= holeR + 0.0005;
+                    MateLog.Write($"motor face at {plane / In:0.00}\" ({(s > 0 ? "+" : "-")}): {stick / In:0.00}\" sticks out, {rMax * 2 / In:0.00}\" wide{(fits ? ", fits the hole" : "")}");
+                    scored.Add(Tuple.Create(c, stick, fits));
+                }
+                return scored.OrderByDescending(t => t.Item3).ThenByDescending(t => t.Item3 ? t.Item2 : 0).Select(t => t.Item1).ToList();
+            }
+            catch (Exception ex) { MateLog.Write("motor: ranking faces failed: " + ex.Message); return cands; }
         }
 
         /// <summary>How far the component reaches past the plate face, on the face's side (outside) and through it
