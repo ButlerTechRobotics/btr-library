@@ -140,6 +140,40 @@ namespace BtrLibrary
         public static bool Parallel(IModelDoc2 doc, object a, object b) =>
             Make(doc, swMateType_e.swMatePARALLEL, a, b, swMateAlign_e.swMateAlignCLOSEST, false);
 
+        /// <summary>A distance mate between two parallel faces (AddMate5). Returns the mate feature, or null.</summary>
+        public static object Distance(IModelDoc2 doc, object a, object b, double metres, bool flip)
+        {
+            if (a == null || b == null) { MateLog.Write("distance: missing entity"); return null; }
+            var assy = (IAssemblyDoc)doc;
+            try
+            {
+                doc.ClearSelection2(true);
+                var sd = ((ISelectionMgr)doc.SelectionManager).CreateSelectData();
+                sd.Mark = 1;
+                bool s1 = a is IEntity ea && ea.Select4(true, sd);
+                bool s2 = b is IEntity eb && eb.Select4(true, sd);
+                int err = 0;
+                var mate = assy.AddMate5((int)swMateType_e.swMateDISTANCE, (int)swMateAlign_e.swMateAlignCLOSEST, flip,
+                                         metres, metres, metres, 1, 1, 0, 0, 0, false, false, 0, out err);
+                doc.ClearSelection2(true);
+                if (mate == null) MateLog.Write($"distance FAILED: {(swAddMateError_e)err}; selected {s1}/{s2}; {Describe(a)} / {Describe(b)}");
+                return mate;
+            }
+            catch (Exception ex) { MateLog.Write("distance FAILED: " + ex.Message); return null; }
+        }
+
+        /// <summary>Deletes a mate made a moment ago (to try it the other way round).</summary>
+        public static void Delete(IModelDoc2 doc, object mate)
+        {
+            try
+            {
+                doc.ClearSelection2(true);
+                if (mate is IFeature f && f.Select2(false, 0)) doc.Extension.DeleteSelection2(0);
+                doc.ClearSelection2(true);
+            }
+            catch (Exception ex) { MateLog.Write("couldn't delete a mate: " + ex.Message); }
+        }
+
         /// <summary>
         /// CreateMate with feature data first; if SOLIDWORKS returns nothing, select both entities and try the classic
         /// AddMate5, which at least says why (swAddMateError_e). Every failure goes to mates.log (⋯ › Show mate log).

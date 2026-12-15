@@ -101,9 +101,38 @@ namespace BtrLibrary
             }
             if (center == null) return $"couldn't find the motor's {m.CircleIn:0.###}\" bolt circle";
 
-            // Motor's mounting face: the face around its bolt holes.
-            Flat motorFace = null;
-            foreach (var h in ringHoles) { motorFace = h.Ends.FirstOrDefault(); if (motorFace != null) break; }
+            // A Kraken (and others) has screw holes on the same circle at BOTH ends, so the ring can include rear holes.
+            // The mounting face is the shaft end: find the shaft (thinnest round on the centre axis) and keep only the
+            // holes on its side of the motor.
+            double[] shaftDir = null;
+            var mids = g.Rounds.Where(r => r.Mid != null).Select(r => r.Mid).ToList();
+            var bodyMid = mids.Count == 0 ? center.O
+                : new[] { mids.Average(m => m[0]), mids.Average(m => m[1]), mids.Average(m => m[2]) };
+            var shaft = g.Rounds.Where(r => !r.Concave && r.R < 0.006 && r.Mid != null && r.Parallel(center)
+                                            && center.AxisDistance(r.O) < 0.0005)
+                                .OrderBy(r => r.R).FirstOrDefault();
+            if (shaft != null)
+            {
+                double along = V.Dot(V.Sub(shaft.Mid, bodyMid), center.A);
+                if (Math.Abs(along) > 0.002) shaftDir = along > 0 ? center.A : V.Neg(center.A);
+            }
+            if (shaftDir != null)
+            {
+                var front = ringHoles.Where(h => h.Mid != null && V.Dot(V.Sub(h.Mid, bodyMid), shaftDir) > 0).ToList();
+                if (front.Count >= 1) ringHoles = front;
+            }
+
+            // Mounting face: of the bolt holes' end faces that face the shaft's way, the one furthest toward the shaft
+            // (the front face, not the bottom of a blind tapped hole).
+            Flat motorFace = null; double bestT = double.MinValue;
+            foreach (var h in ringHoles)
+                foreach (var e in h.Ends)
+                {
+                    if (shaftDir != null && V.Dot(e.N, shaftDir) < 0.99) continue;
+                    double tpos = shaftDir != null ? V.Dot(e.P, shaftDir) : 0;
+                    if (motorFace == null || tpos > bestT) { bestT = tpos; motorFace = e; }
+                }
+            if (shaftDir == null) MateLog.Write("motor: couldn't find its shaft, so the mounting face is a guess");
 
             if (!Mater.Concentric(doc, m.Center.Ctx, center.Ctx)) return "the centre mate failed";
             if (motorFace != null && m.Face != null

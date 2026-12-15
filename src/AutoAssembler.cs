@@ -154,7 +154,7 @@ namespace BtrLibrary
                     jobs.Add(new MotorJob
                     {
                         Item = motor, Mount = new MotorMount { Center = c, BoltHole = ring[0], Face = face, CircleIn = circle },
-                        Axis = new GearAxis { Center = c, O = c.O, A = c.A, Bore = Gears.BoreForMotor(motor), Label = motor.Name },
+                        Axis = new GearAxis { Center = c, MotorFace = face, O = c.O, A = c.A, Bore = Gears.BoreForMotor(motor), Label = motor.Name },
                         Text = $"{motor.Name} ({circle:0.###}\" mount)",
                     });
                     used.Add(c); foreach (var h in ring) used.Add(h);

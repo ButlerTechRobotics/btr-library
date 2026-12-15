@@ -23,6 +23,7 @@ namespace BtrLibrary
     {
         public Hex ShaftHex;     // hex shaft: set once the shaft exists
         public Round Center;     // motor: the plate's middle hole
+        public Flat MotorFace;   // motor: the plate face the motor sits on
         public double[] O, A;
         public Bore Bore = Bore.Hex;
         public string Label;
@@ -114,7 +115,41 @@ namespace BtrLibrary
             var fa = SideFace(geoA, a.A); var fb = SideFace(geoB, a.A);
             if (fa != null && fb != null && !Mater.Coincident(doc, fa.Ctx, fb.Ctx, swMateAlign_e.swMateAlignALIGNED))
                 err = err ?? "they aren't held in one plane";
+
+            // Axial position: on a motor, the pinion sits just inside the motor plate (1/16" off its inner face), which
+            // takes the gear on the other axis with it. On two shafts there's no obvious spot, so they're left to slide.
+            if (err == null && a.Center != null) err = NearPlate(app, doc, ca, a);
             return err;
+        }
+
+        private const double PlateGap = 0.0625 * In;
+
+        /// <summary>Distance mate from the motor plate's inner face (the mount hole's end away from the motor) to the
+        /// pinion face that looks at it; checks which side it landed on and flips it if needed.</summary>
+        private static string NearPlate(ISldWorks app, IModelDoc2 doc, IComponent2 gear, GearAxis ax)
+        {
+            var hole = ax.Center;
+            if (hole.Ends.Count < 2 || ax.MotorFace == null) return null;
+            // Inner face: the hole's end that isn't the face the motor sits on. Its outward normal points into the gearbox.
+            var inner = hole.Ends.OrderBy(e => V.Dot(e.N, ax.MotorFace.N)).First();
+            if (V.Dot(inner.N, ax.MotorFace.N) > -0.99) return null;
+
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                var g = Geo.Collect(app, gear);
+                // The gear face looking back at the plate, nearest to it.
+                var face = g.Flats.Where(f => V.Dot(f.N, inner.N) < -0.999)
+                                  .OrderBy(f => Math.Abs(V.Dot(V.Sub(f.P, inner.P), inner.N))).FirstOrDefault();
+                if (face == null) return "pinion on, but no flat face on it to space it off the plate";
+                var mate = Mater.Distance(doc, inner.Ctx, face.Ctx, PlateGap, attempt == 1);
+                if (mate == null) return "pinion on, but its spacing mate failed (slide it into place)";
+                doc.EditRebuild3();
+                var now = Geo.Collect(app, gear).Flats.Where(f => V.Dot(f.N, inner.N) < -0.999)
+                              .Select(f => V.Dot(V.Sub(f.P, inner.P), inner.N)).DefaultIfEmpty(-1).Min();
+                if (now > 0) return null;                       // every face on the gearbox side of the plate: right
+                Mater.Delete(doc, mate);                         // it went through the plate: try the other way
+            }
+            return "pinion on, but it landed on the wrong side of the plate (slide it into place)";
         }
 
         private static string OnAxis(ISldWorks app, IModelDoc2 doc, IComponent2 gear, GearAxis ax, out CompGeo g)
