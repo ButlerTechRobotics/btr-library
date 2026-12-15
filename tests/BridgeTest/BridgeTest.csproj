@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Runs the Claude bridge without SOLIDWORKS so the MCP/HTTP layer and the pure tools (search_library,
+    gear_pairs, belt_options, run_csharp compile errors) can be tested with any MCP client or curl.
+    Tools that need SOLIDWORKS answer with an error. Usage: bin\Release\net48\BridgeTest.exe [port] [token]
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>BridgeTest</AssemblyName>
+    <SwApiDir>C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS\api\redist</SwApiDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\BtrLibrary.csproj" />
+    <Reference Include="SolidWorks.Interop.sldworks"><HintPath>$(SwApiDir)\SolidWorks.Interop.sldworks.dll</HintPath><Private>true</Private></Reference>
+    <Reference Include="SolidWorks.Interop.swconst"><HintPath>$(SwApiDir)\SolidWorks.Interop.swconst.dll</HintPath><Private>true</Private></Reference>
+  </ItemGroup>
+</Project>

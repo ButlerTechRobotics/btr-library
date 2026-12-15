@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Builds a two-plate test gearbox for Shift+A in the RUNNING SOLIDWORKS: motor plate (Kraken X60 mount, 1.125" bearing
+    hole 1.5" from the motor, 4 corner #10 holes) and outer plate, 1.5" apart. Output: Documents\BTR Test Gearbox
+    (or the folder given as the first argument). Build, then run bin\Release\net48\TestGearbox.exe with SOLIDWORKS open.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>TestGearbox</AssemblyName>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <SwApiDir>C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS\api\redist</SwApiDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="SolidWorks.Interop.sldworks"><HintPath>$(SwApiDir)\SolidWorks.Interop.sldworks.dll</HintPath><Private>true</Private></Reference>
+    <Reference Include="SolidWorks.Interop.swconst"><HintPath>$(SwApiDir)\SolidWorks.Interop.swconst.dll</HintPath><Private>true</Private></Reference>
+  </ItemGroup>
+</Project>

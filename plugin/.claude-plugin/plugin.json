@@ -1,0 +1,7 @@
+{
+  "name": "btr-cortex",
+  "version": "0.1.0",
+  "description": "FRC robot concepts in SOLIDWORKS through the BTR Library add-in's Claude bridge. Inspired by Cortex (JosephTLockwood/Cortex) for Onshape.",
+  "author": { "name": "Butler Tech Robotics" },
+  "repository": "https://github.com/ButlerTechRobotics/btr-library"
+}

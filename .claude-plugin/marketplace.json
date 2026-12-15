@@ -1,0 +1,12 @@
+{
+  "name": "btr",
+  "owner": { "name": "Butler Tech Robotics" },
+  "metadata": { "description": "Butler Tech Robotics (FRC 144 and 325) Claude Code plugins." },
+  "plugins": [
+    {
+      "name": "btr-cortex",
+      "source": "./plugin",
+      "description": "FRC robot concepts in SOLIDWORKS: kickoff, briefs, rough concepts with reach and stow numbers, comparison, then detail with the BTR Library."
+    }
+  ]
+}

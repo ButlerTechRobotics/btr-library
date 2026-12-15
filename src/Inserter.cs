@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using SolidWorks.Interop.sldworks;
 using SolidWorks.Interop.swconst;
@@ -6,14 +7,14 @@ using SolidWorks.Interop.swconst;
 namespace BtrLibrary
 {
     /// <summary>All the SOLIDWORKS API work: converting STEP, inserting into assemblies and parts.</summary>
-    public static class Inserter
+    internal static class Inserter
     {
         /// <summary>
         /// Inserts the item into the active document.
-        ///  - Assembly: adds it as a component at the origin and selects it so you can move/mate it.
+        ///  - Assembly: one copy per selected hole/shaft/hex, mated to it; with nothing selected, one at the origin.
         ///  - Part: inserts it as a derived body (Insert > Part), like "derive" in Onshape.
         /// </summary>
-        public static string Insert(ISldWorks app, LibraryItem item, string config)
+        public static string Insert(ISldWorks app, LibraryItem item, string config, List<Sel> targets = null)
         {
             var target = app.ActiveDoc as IModelDoc2
                 ?? throw new InvalidOperationException("Open an assembly (or a part) first, then insert.");
@@ -22,27 +23,56 @@ namespace BtrLibrary
             if (targetType == (int)swDocumentTypes_e.swDocDRAWING)
                 throw new InvalidOperationException("Parts can't be inserted into a drawing. Switch to an assembly or part.");
 
-            string path = EnsureNative(app, item);
-            int docType = DocTypeFromPath(path);
             config = config ?? "";
+            if (targetType != (int)swDocumentTypes_e.swDocASSEMBLY)
+            {
+                string p = EnsureNative(app, item);
+                if (DocTypeFromPath(p) != (int)swDocumentTypes_e.swDocPART)
+                    throw new InvalidOperationException("Assemblies can only be inserted into an assembly.");
+                return InsertIntoPart(target, p, config, item.Name);
+            }
 
-            if (targetType == (int)swDocumentTypes_e.swDocASSEMBLY)
-                return InsertIntoAssembly(app, target, path, docType, config, item.Name);
+            // Read the selection first: converting STEP and opening hidden docs comes next.
+            targets = (targets ?? Geo.ReadSelection(app, target))
+                .FindAll(t => t.Round != null || t.Hex != null);
 
-            if (docType != (int)swDocumentTypes_e.swDocPART)
-                throw new InvalidOperationException("Assemblies can only be inserted into an assembly.");
+            int mated = 0;
+            string firstProblem = null;
+            List<IComponent2> comps;
+            using (Undo(target, "BTR Insert " + item.Name))
+            {
+                comps = AddComponents(app, target, item, config, Math.Max(1, targets.Count));
+                for (int i = 0; i < targets.Count && i < comps.Count; i++)
+                {
+                    string problem;
+                    try { problem = Mater.Mate(app, target, comps[i], targets[i]); }
+                    catch (Exception ex) { problem = ex.Message; }
+                    if (problem == null) mated++;
+                    else if (firstProblem == null) firstProblem = problem;
+                }
+            }
+            Finish(target, comps);
 
-            return InsertIntoPart(target, path, config, item.Name);
+            string label = string.IsNullOrEmpty(config) ? item.Name : $"{item.Name} [{config}]";
+            if (targets.Count == 0)
+                return $"Inserted {label} at the origin. Tip: select a hole, shaft or hex flat first and it goes on mated.";
+            string what = targets.Count > 1 ? $"{targets.Count} places"
+                : targets[0].Hex != null ? "the hex" : targets[0].Round.Concave ? "the hole" : "the shaft";
+            if (mated == targets.Count) return $"Inserted {label} on {what}, mated. Ctrl+Z undoes it.";
+            return $"Inserted {comps.Count}x {label}; mated {mated}/{targets.Count} ({firstProblem}).";
         }
 
-        private static string InsertIntoAssembly(ISldWorks app, IModelDoc2 target, string path,
-                                                 int docType, string config, string name)
+        /// <summary>Adds <paramref name="count"/> copies of a library item at the origin (no mates, no undo grouping).</summary>
+        internal static List<IComponent2> AddComponents(ISldWorks app, IModelDoc2 target, LibraryItem item, string config, int count) =>
+            AddFile(app, target, EnsureNative(app, item), config, count);
+
+        /// <summary>Adds copies of a native file. Loads it hidden first so the user's window never changes.</summary>
+        internal static List<IComponent2> AddFile(ISldWorks app, IModelDoc2 target, string path, string config, int count)
         {
             string targetTitle = target.GetTitle();
             var assy = (IAssemblyDoc)target;
+            int docType = DocTypeFromPath(path);
 
-            // AddComponent5 needs the file loaded in memory first. Load it hidden so the
-            // active window never changes (switching/closing windows mid-insert crashed SOLIDWORKS).
             bool wasOpen = app.GetOpenDocumentByName(path) != null;
             int err = 0, warn = 0;
             IModelDoc2 doc;
@@ -50,30 +80,51 @@ namespace BtrLibrary
             {
                 doc = app.OpenDoc6(path, docType,
                     (int)(swOpenDocOptions_e.swOpenDocOptions_Silent | swOpenDocOptions_e.swOpenDocOptions_ReadOnly),
-                    config, ref err, ref warn) as IModelDoc2;
+                    config ?? "", ref err, ref warn) as IModelDoc2;
             }
-
             if (doc == null)
                 throw new InvalidOperationException($"SOLIDWORKS couldn't open {Path.GetFileName(path)} (error {err}).");
 
             EnsureActive(app, targetTitle);
+            var list = new List<IComponent2>();
+            try
+            {
+                target.ClearSelection2(true);
+                for (int i = 0; i < count; i++)
+                {
+                    var comp = assy.AddComponent5(path,
+                        (int)swAddComponentConfigOptions_e.swAddComponentConfigOptions_CurrentSelectedConfig,
+                        "", false, config ?? "", 0, 0, 0);
+                    if (comp == null) break;
+                    list.Add(comp);
+                }
+            }
+            finally
+            {
+                if (!wasOpen) app.CloseDoc(doc.GetTitle());
+            }
+            if (list.Count == 0)
+                throw new InvalidOperationException($"SOLIDWORKS couldn't add {Path.GetFileNameWithoutExtension(path)} to the assembly.");
+            return list;
+        }
 
-            var comp = assy.AddComponent5(path,
-                (int)swAddComponentConfigOptions_e.swAddComponentConfigOptions_CurrentSelectedConfig,
-                "", false, config, 0, 0, 0);
-
-            if (!wasOpen) app.CloseDoc(doc.GetTitle());
-
-            if (comp == null)
-                throw new InvalidOperationException($"SOLIDWORKS couldn't add {name} to the assembly.");
-
+        /// <summary>Rebuild, redraw and leave the last new component selected.</summary>
+        internal static void Finish(IModelDoc2 target, List<IComponent2> comps)
+        {
             target.ClearSelection2(true);
-            comp.Select4(false, null, false);
+            if (comps.Count > 0) comps[comps.Count - 1].Select4(false, null, false);
+            target.EditRebuild3();
             target.GraphicsRedraw2();
+        }
 
-            return string.IsNullOrEmpty(config)
-                ? $"Inserted {name} at the origin. Drag or mate it into place."
-                : $"Inserted {name} [{config}] at the origin. Drag or mate it into place.";
+        /// <summary>Everything done inside is one Ctrl+Z.</summary>
+        internal static IDisposable Undo(IModelDoc2 doc, string name) => new UndoScope(doc, name);
+
+        private sealed class UndoScope : IDisposable
+        {
+            private readonly IModelDoc2 _doc; private readonly string _name;
+            public UndoScope(IModelDoc2 doc, string name) { _doc = doc; _name = name; doc.Extension.StartRecordingUndoObject(); }
+            public void Dispose() { try { _doc.Extension.FinishRecordingUndoObject2(_name, false); } catch { } }
         }
 
         private static string InsertIntoPart(IModelDoc2 target, string path, string config, string name)
@@ -351,7 +402,7 @@ namespace BtrLibrary
         }
 
         /// <summary>Re-activates the user's document only if something else became active.</summary>
-        private static void EnsureActive(ISldWorks app, string title)
+        internal static void EnsureActive(ISldWorks app, string title)
         {
             if (string.IsNullOrEmpty(title)) return;
             var current = (app.ActiveDoc as IModelDoc2)?.GetTitle();
@@ -361,7 +412,7 @@ namespace BtrLibrary
         }
 
         /// <summary>While in scope, newly opened parts/assemblies load without a window.</summary>
-        private static IDisposable Hidden(ISldWorks app) => new HiddenDocs(app);
+        internal static IDisposable Hidden(ISldWorks app) => new HiddenDocs(app);
 
         private sealed class HiddenDocs : IDisposable
         {
@@ -379,7 +430,7 @@ namespace BtrLibrary
             }
         }
 
-        private static int DocTypeFromPath(string path) =>
+        internal static int DocTypeFromPath(string path) =>
             Path.GetExtension(path).Equals(".sldasm", StringComparison.OrdinalIgnoreCase)
                 ? (int)swDocumentTypes_e.swDocASSEMBLY
                 : (int)swDocumentTypes_e.swDocPART;

@@ -26,12 +26,18 @@
     <Reference Include="System.IO.Compression.FileSystem" />
     <Reference Include="System.Runtime.Serialization" />
     <Reference Include="Microsoft.VisualBasic" />
+    <!-- JavaScriptSerializer for the Claude bridge's JSON-RPC. -->
+    <Reference Include="System.Web.Extensions" />
+    <!-- Lets tests\BridgeTest (the bridge without SOLIDWORKS) reach internal types. -->
+    <InternalsVisibleTo Include="BridgeTest" />
+    <InternalsVisibleTo Include="MotorProbe" />
 
     <!-- BTR theme: logo/brand strip, tab icons, Barlow fonts (SIL Open Font License). -->
     <EmbeddedResource Include="Assets\*.png;Assets\Fonts\*.ttf" LogicalName="%(Filename)%(Extension)" />
 
     <!-- The parts list ships next to the DLL; Sync downloads everything in it. -->
     <None Include="..\manifest\library.json" Link="library.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\manifest\hardware.json" Link="hardware.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- Shared 3D previews (⋯ › Export previews for sharing). Sync uses these when the built-in parts list is used. -->
     <None Include="..\manifest\previews\*.mesh" Link="previews\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
 
