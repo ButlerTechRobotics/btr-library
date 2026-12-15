@@ -394,6 +394,26 @@ namespace BtrLibrary
 
         // ---------------------------------------------------------------- run_csharp
 
+        /// <summary>
+        /// Code that closes a window it opened leaves SOLIDWORKS to activate whatever window was behind it (on
+        /// 2026-12-15 a concept block then went into the wrong assembly). So the document that was active before the
+        /// code ran is made active again if it's still open. Returns a note for the output, or null if nothing changed.
+        /// </summary>
+        private string RestoreActive(IModelDoc2 before)
+        {
+            if (_app == null || before == null) return null;
+            try
+            {
+                string title = before.GetTitle();
+                var now = _app.ActiveDoc as IModelDoc2;
+                if (now != null && string.Equals(now.GetTitle(), title, StringComparison.OrdinalIgnoreCase)) return null;
+                int err = 0;
+                if (_app.ActivateDoc3(title, false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref err) == null) return null;
+                return "\n(" + title + " made active again: the code left " + (now == null ? "no document" : now.GetTitle()) + " active.)";
+            }
+            catch { return null; }   // the document was closed: nothing to go back to
+        }
+
         private string RunCSharp(string code)
         {
             if (!Settings.BridgeCode)
@@ -405,13 +425,17 @@ namespace BtrLibrary
             {
                 var log = new StringBuilder();
                 object result;
-                try { result = method.Invoke(null, new object[] { _app, _app?.ActiveDoc as IModelDoc2, log }); }
+                var before = _app?.ActiveDoc as IModelDoc2;
+                string restored = null;
+                try { result = method.Invoke(null, new object[] { _app, before, log }); }
                 catch (TargetInvocationException ex) when (ex.InnerException != null)
                 {
+                    restored = RestoreActive(before);
                     throw new InvalidOperationException((log.Length > 0 ? log.ToString().TrimEnd() + "\n" : "") +
-                        "Exception: " + ex.InnerException.GetType().Name + ": " + ex.InnerException.Message);
+                        "Exception: " + ex.InnerException.GetType().Name + ": " + ex.InnerException.Message + (restored ?? ""));
                 }
-                var text = log.ToString().TrimEnd();
+                restored = RestoreActive(before);
+                var text = log.ToString().TrimEnd() + (restored ?? "");
                 if (result != null)
                 {
                     string r = result is System.Collections.IEnumerable e && !(result is string)

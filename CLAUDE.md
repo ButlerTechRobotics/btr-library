@@ -173,13 +173,16 @@ against the real API, so expect to debug these first:
   options that fit (Room check), sorted by ratio. The card shows a row per pair: tick, kind dropdown, option dropdown.
   The target ratio picks the closest option of each row's kind (blank = biggest reduction); gears are the default kind.
 
-## Claude bridge (added 2026-12-14, verified inside SOLIDWORKS 2026-12-15 except run_csharp and mate-to-selection)
+## Claude bridge (added 2026-12-14, verified inside SOLIDWORKS 2026-12-15, all but mate-to-selection)
 
 Verified 2026-12-15 by calling 127.0.0.1:47115 with the HKCU token: 401 without it, initialize, tools/list (9 tools),
 solidworks_status, list_components, get_selection, search_library, gear_pairs, belt_options, new_document and
 insert_part (bearing at the origin; the argument is `part`, a library path or exact name, not a search). On this PC
 the `claude` CLI isn't installed (desktop app only), so the pane's setup command can't run here: btr-solidworks was
 added straight to `~/.claude.json` › mcpServers (type http, url, Authorization header).
+run_csharp verified the same day through the connected tools (return value, log, C# 5 compile errors). It now makes
+the document that was active before the code ran active again: closing a window the code opened let SOLIDWORKS
+activate the window behind it, and a concept block went into the wrong assembly.
 
 
 Goal: a SOLIDWORKS version of JosephTLockwood/Cortex, which builds rough FRC robot concepts in Onshape by driving the web
@@ -210,10 +213,10 @@ They hand off through Markdown files in the team's work folder (`plugin/referenc
 `games/<game>/game.md`, `ideas.md`, `briefs/`, `concepts/` with a fenced `numbers` block that compare reads,
 `decisions.md`, `mechanisms/`). Our own skills, modelled on Cortex's flow, not copied from it.
 - SOLIDWORKS work goes through the bridge tools. Concept geometry uses `run_csharp` with the snippets in
-  `plugin/reference/solidworks-patterns.md` (block part made hidden like Hardware.Ensure, AddComponent5, pose by
-  setting Transform2, measure with GetBox). They all compile under the bridge's C# 5 compiler (checked 2026-12-14
-  through tests/BridgeTest) but have never run in SOLIDWORKS. The pose matrix's row/column order is a guess; if arms
-  swing the wrong way, transpose it. Robot axes: +X forward, +Y up, +Z left, origin = frame centre on the floor.
+  `plugin/reference/solidworks-patterns.md` (block part in a visible new window, AddComponent5, pose by setting
+  Transform2, measure with GetBox). All four ran in SOLIDWORKS on 2026-12-15; the pose matrix is right (arm tip landed
+  exactly where calculated). Robot axes: +X forward, +Y up, +Z left, origin = frame centre on the floor. The skills
+  themselves (/concept etc.) haven't been run end to end yet.
 - Next: bridge tools `add_block` / `set_pose` / `measure` to replace the snippets once proven; a SessionStart hook if
   useful; motor numbers in `plugin/reference/motors.md` need checking against vendor sheets.
 

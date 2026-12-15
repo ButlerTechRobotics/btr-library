@@ -3,15 +3,16 @@
 Concept geometry is built with the bridge's `run_csharp` tool until the bridge gets dedicated geometry tools. Each
 pattern below is one complete `code` value: change the lines marked "edit", leave the rest.
 
-**Status: untested in SOLIDWORKS.** The API calls are the same as the BTR add-in's own hardware generator
-(`src/Hardware.cs`), but these exact snippets haven't run yet. If one fails, fix it, say what you changed, and
-suggest updating this file.
+**Status: all four ran in SOLIDWORKS 2026 SP5.2 on 2026-12-15** (save, two blocks, a 35° pose, measure). If one
+fails, fix it, say what you changed, and suggest updating this file.
 
 Rules for every snippet:
-- C# 5 only: no `$"..."`, no `=>` members, no `?.` on value types. Write `"a" + b`.
+- C# 5 only: no `$"..."`, no `=>` members, no `?.` on value types, no `out var` / `out object x` in a call and no
+  `is T x` patterns (declare the variable first). Write `"a" + b`.
 - Units are **metres** (`IN = 0.0254`). Angles are radians.
-- Never close or switch away from the user's active document for good. Activate the assembly again before closing
-  anything you opened.
+- Never close or switch away from the user's active document for good. Closing a window you opened makes
+  SOLIDWORKS activate whatever window was behind it, which may be a different assembly: activate the assembly again
+  AFTER closing too (snippet 2 does). Close documents by full path (`GetPathName()`), never by title.
 - **Never sketch in a hidden document** (`DocumentVisible(false)` + `NewDocument`): it crashed SOLIDWORKS 2026.
   New parts are made in a normal window (it flashes up), with `SketchManager.DisplayWhenAdded = false` while drawing.
   Opening existing files hidden is fine.
@@ -56,16 +57,22 @@ IModelDoc2 part = null;
 bool made = false;
 
 int oe = 0, ow = 0;
+bool wasOpen = false;
 if (System.IO.File.Exists(path))
 {
-    // Opening an existing file hidden is fine.
-    app.DocumentVisible(false, (int)swDocumentTypes_e.swDocPART);
-    try
+    part = (IModelDoc2)app.GetOpenDocumentByName(path);   // OpenDoc6 on a file that's already open throws
+    wasOpen = part != null;
+    if (part == null)
     {
-        part = (IModelDoc2)app.OpenDoc6(path, (int)swDocumentTypes_e.swDocPART,
-            (int)swOpenDocOptions_e.swOpenDocOptions_Silent, "", ref oe, ref ow);
+        // Opening an existing file hidden is fine.
+        app.DocumentVisible(false, (int)swDocumentTypes_e.swDocPART);
+        try
+        {
+            part = (IModelDoc2)app.OpenDoc6(path, (int)swDocumentTypes_e.swDocPART,
+                (int)swOpenDocOptions_e.swOpenDocOptions_Silent, "", ref oe, ref ow);
+        }
+        finally { app.DocumentVisible(true, (int)swDocumentTypes_e.swDocPART); }
     }
-    finally { app.DocumentVisible(true, (int)swDocumentTypes_e.swDocPART); }
 }
 else
 {
@@ -123,7 +130,9 @@ finally
 {
     int ae2 = 0;
     app.ActivateDoc3(asmTitle, false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref ae2);
-    app.CloseDoc(part.GetTitle());
+    if (!wasOpen) app.CloseDoc(part.GetPathName());
+    // Closing the part's window activates the window behind it, which may be another assembly: come back.
+    app.ActivateDoc3(asmTitle, false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref ae2);
 }
 doc.EditRebuild3();
 doc.GraphicsRedraw2();
@@ -136,8 +145,7 @@ Fix the drivetrain block in place after adding it (select it, then `asm.FixCompo
 
 Puts a component at angle `deg` about an axis parallel to Z through the pivot, starting from where it was added
 (its "home" centre). 0° = as built; positive = counter-clockwise seen from the robot's left (+Z), so a forward-pointing
-arm lifts. If it turns the wrong way in SOLIDWORKS, the row/column order of the matrix is flipped: negate `deg`
-and note it here.
+arm lifts. Checked 2026-12-15: a 12" arm at 35° put its tip at (9.83, 36.88) in, exactly as calculated.
 
 ```csharp
 string name = "Arm-1";                       // edit: component name from list_components
