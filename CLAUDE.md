@@ -225,7 +225,7 @@ Fasteners picks the shortest stock screw that reaches through the nut and the ne
 the generic generated hardware. Verified 2026-12-15: Shift+A on the test gearbox built 9/9 items, 18 parts, 4 bolts.
 mates.log has `step:` lines before each risky call in the auto-assembler build; when SW crashes, the last line names the call.
 
-## BTR Lighten (added 2026-12-15, offline-tested, NOT yet tested in SOLIDWORKS)
+## BTR Lighten (added 2026-12-15, verified in SOLIDWORKS on a Test Gearbox plate)
 
 ⋯ › "Lighten selected face…" in a PART (not an assembly): select the plate's flat face first. Lighten.cs follows
 btr-lighten's pockets.js step for step, on Clipper2 (NuGet, `Clipper2Lib.dll` shipped next to the DLL and in the
