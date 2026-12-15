@@ -116,6 +116,7 @@ namespace BtrLibrary
             err = OnAxis(app, doc, cb, b, out geoB) ?? err;
 
             // The mates moved them: read their faces again where they are now.
+            MateLog.Write("step: gears: rebuild after hex mates");
             doc.EditRebuild3();
             geoA = Geo.Collect(app, ca); geoB = Geo.Collect(app, cb);
             var fa = SideFace(geoA, a.A); var fb = SideFace(geoB, a.A);
@@ -125,7 +126,10 @@ namespace BtrLibrary
             // Axial position: on a motor, the pinion sits just inside the motor plate (1/16" off its inner face), which
             // takes the gear on the other axis with it. On two shafts there's no obvious spot, so they're left to slide.
             if (err == null && a.Center != null)
+            {
+                MateLog.Write("step: gears: space pinion off the plate");
                 err = NearPlate(app, doc, ca, a, Math.Max(PlateGap, Math.Max(gap, b.FlangeClear)));
+            }
             return err;
         }
 
@@ -143,17 +147,21 @@ namespace BtrLibrary
 
             for (int attempt = 0; attempt < 2; attempt++)
             {
+                MateLog.Write("step: pinion: read faces (attempt " + attempt + ")");
                 var g = Geo.Collect(app, gear);
                 // The gear face looking back at the plate, nearest to it.
                 var face = g.Flats.Where(f => V.Dot(f.N, inner.N) < -0.999)
                                   .OrderBy(f => Math.Abs(V.Dot(V.Sub(f.P, inner.P), inner.N))).FirstOrDefault();
                 if (face == null) return "pinion on, but no flat face on it to space it off the plate";
+                MateLog.Write("step: pinion: distance mate " + (gapM / In).ToString("0.000") + "in");
                 var mate = Mater.Distance(doc, inner.Ctx, face.Ctx, gapM, attempt == 1);
                 if (mate == null) return "pinion on, but its spacing mate failed (slide it into place)";
+                MateLog.Write("step: pinion: rebuild + check side");
                 doc.EditRebuild3();
                 var now = Geo.Collect(app, gear).Flats.Where(f => V.Dot(f.N, inner.N) < -0.999)
                               .Select(f => V.Dot(V.Sub(f.P, inner.P), inner.N)).DefaultIfEmpty(-1).Min();
                 if (now > 0) return null;                       // every face on the gearbox side of the plate: right
+                MateLog.Write("step: pinion: wrong side, deleting the mate");
                 Mater.Delete(doc, mate);                         // it went through the plate: try the other way
             }
             return "pinion on, but it landed on the wrong side of the plate (slide it into place)";

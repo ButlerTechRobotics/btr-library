@@ -123,12 +123,15 @@ namespace BtrLibrary
                 try
                 {
                     string err = null;
+                    MateLog.Write("step: bolt: " + j.Describe());
                     bool mc = j.ScrewStock != null;
                     var sp1 = mc ? Hardware.McScrew(app, j.Size, j.ScrewStock) : new Hardware.HwPart { Path = Hardware.Screw(app, j.Size, j.LengthIn), Config = "" };
+                    MateLog.Write("step: bolt: insert screw");
                     var screw = Inserter.AddFile(app, doc, sp1.Path, sp1.Config, 1)[0];
                     added.Add(screw);
                     err = Mater.IntoHole(doc, Geo.Collect(app, screw), j.Hole, j.HeadFace) ?? err;
 
+                    MateLog.Write("step: bolt: nut part");
                     var np = mc ? Hardware.McNut(app, j.Size) : new Hardware.HwPart { Path = Hardware.Nut(app, j.Size), Config = "" };
                     var nut = Inserter.AddFile(app, doc, np.Path, np.Config, 1)[0];
                     added.Add(nut);
@@ -136,6 +139,7 @@ namespace BtrLibrary
 
                     if (j.GapStart != null)
                     {
+                        MateLog.Write("step: bolt: spacer part");
                         var spp = mc && j.SpacerStock != null ? Hardware.McSpacer(app, j.Size, j.SpacerStock)
                                                               : new Hardware.HwPart { Path = Hardware.Spacer(app, j.Size, j.GapIn), Config = "" };
                         var sp = Inserter.AddFile(app, doc, spp.Path, spp.Config, 1)[0];

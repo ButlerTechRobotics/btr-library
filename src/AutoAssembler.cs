@@ -447,13 +447,16 @@ namespace BtrLibrary
                 foreach (var j in jobs.OfType<PairJob>())
                     Try(() =>
                     {
+                        MateLog.Write("step: pair " + j.A.Label + "-" + j.B.Label + " choice " + j.Choice);
                         if (!j.A.Placed || !j.B.Placed) return $"{(j.IsBelt ? "belt" : "gears")} {j.A.Label}–{j.B.Label}: its shaft or motor wasn't built";
                         return j.Builders[Math.Max(0, Math.Min(j.Choice, j.Builders.Count - 1))](added);
                     });
 
                 var bolts = jobs.OfType<ScrewJob>().Select(s => s.Bolt).ToList();
+                MateLog.Write("step: bolts: " + bolts.Count);
                 if (bolts.Count > 0) done += Fasteners.Build(app, doc, bolts, added, problems);
             }
+            MateLog.Write("step: finish (end undo)");
             Inserter.Finish(doc, added);
 
             void Try(Func<string> step)

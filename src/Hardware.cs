@@ -205,6 +205,7 @@ namespace BtrLibrary
                 && ((names as string[]) ?? (names as object[])?.Cast<string>().ToArray() ?? new string[0]).Contains(cfg))
                 return;
 
+            MateLog.Write("step: hardware: " + System.IO.Path.GetFileName(path) + " [" + cfg + "] exists=" + exists);
             string active = (app.ActiveDoc as IModelDoc2)?.GetTitle();
             IModelDoc2 doc;
             bool wasOpen = false;
@@ -232,6 +233,7 @@ namespace BtrLibrary
 
             try
             {
+                MateLog.Write("step: hardware: got doc, building/adding config");
                 if (!exists)
                 {
                     var len = build(doc);
@@ -250,6 +252,7 @@ namespace BtrLibrary
                         dim.SetSystemValue3(lengthIn * In, (int)swSetValueInConfiguration_e.swSetValue_InSpecificConfigurations, new[] { cfg });
                     }
                 }
+                MateLog.Write("step: hardware: properties + save");
                 var cpm = doc.Extension.CustomPropertyManager[cfg];
                 foreach (var kv in props)
                     cpm.Add3(kv.Key, (int)swCustomInfoType_e.swCustomInfoText, kv.Value, (int)swCustomPropertyAddOption_e.swCustomPropertyReplaceValue);
@@ -262,6 +265,7 @@ namespace BtrLibrary
             }
             finally
             {
+                MateLog.Write("step: hardware: re-activate user doc + close");
                 if (active != null) Inserter.EnsureActive(app, active);
                 // By full path: CloseDoc(GetTitle()) silently left the new part open (2026-12-15). A part that was
                 // already open before (in use by an assembly) stays open.
