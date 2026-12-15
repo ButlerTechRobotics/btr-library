@@ -43,8 +43,8 @@ it (BTR pane › ⋯ › Claude bridge › Allow Claude to run code), and stop a
    (0.95, 0.42, 0.11), game piece yellow. Typical blocks: frame (bumper-to-bumper footprint, about 6" tall), each
    elevator stage, each arm, the intake, one game piece where the robot holds it.
 3. Fix the frame block. Leave moving blocks free.
-4. For each pose, move the moving blocks with pattern 3 (arms) or its elevator variant, then measure with
-   pattern 4. If the measurement disagrees with your hand numbers by more than about 1", find out why (a wrong pivot,
+4. For each pose, move the moving blocks with pattern 3 (arms), its elevator variant, or 3b (an arm riding on an
+   elevator), then measure with pattern 4 and the arm-tip point. If the measurement disagrees with your hand numbers by more than about 1", find out why (a wrong pivot,
    a block put in the wrong place) and fix whichever is wrong.
 5. Leave the assembly in the **stow** pose. Save it (`doc.Save3` in a short `run_csharp`, or ask the user to press Ctrl+S).
 

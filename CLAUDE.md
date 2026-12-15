@@ -205,7 +205,14 @@ page through Claude in Chrome. A desktop app can't be driven that way, so the ad
   (plates, tube, master sketch) as real tools instead of run_csharp; poses as configurations; plate DXF export.
   Check BTR Blockout first, since it may already cover the rough-geometry part.
 
-## BTR Cortex plugin (added 2026-12-14, written, NOT yet run end to end)
+## BTR Cortex plugin (added 2026-12-14; /concept run end to end in SOLIDWORKS 2026-12-15)
+
+2026-12-15: installed on the dev PC through `~/.claude/settings.json` (`extraKnownMarketplaces.btr` = directory source
+pointing at this repo, `enabledPlugins["btr-cortex@btr"]`; no `claude` CLI here). /concept was then followed step by
+step on a TEST game (made-up rules) and an elevator-arm brief in a scratch work folder: 4 blocks, frame fixed, three
+poses measured, saved in stow, concept file with numbers block written. Measured poses matched the hand numbers to
+0.01". Added pattern 3b (arm riding on an elevator) and the arm-tip measure. Not yet run: setup, kickoff, brief, compare,
+detail, checklist, calc as real slash commands.
 
 `plugin/` is a Claude Code plugin (`btr-cortex`), listed by the repo-root `.claude-plugin/marketplace.json` (marketplace
 `btr`, so `/plugin install btr-cortex@btr`). Skills: setup, kickoff, brief, concept, compare, detail, checklist, calc.
@@ -215,8 +222,7 @@ They hand off through Markdown files in the team's work folder (`plugin/referenc
 - SOLIDWORKS work goes through the bridge tools. Concept geometry uses `run_csharp` with the snippets in
   `plugin/reference/solidworks-patterns.md` (block part in a visible new window, AddComponent5, pose by setting
   Transform2, measure with GetBox). All four ran in SOLIDWORKS on 2026-12-15; the pose matrix is right (arm tip landed
-  exactly where calculated). Robot axes: +X forward, +Y up, +Z left, origin = frame centre on the floor. The skills
-  themselves (/concept etc.) haven't been run end to end yet.
+  exactly where calculated). Robot axes: +X forward, +Y up, +Z left, origin = frame centre on the floor.
 - Next: bridge tools `add_block` / `set_pose` / `measure` to replace the snippets once proven; a SessionStart hook if
   useful; motor numbers in `plugin/reference/motors.md` need checking against vendor sheets.
 

@@ -27,7 +27,10 @@ Call `solidworks_status` (MCP server `btr-solidworks`).
   1. Install the BTR Library add-in (github.com/ButlerTechRobotics/btr-library/releases) if the BTR tab isn't in the
      SOLIDWORKS Task Pane.
   2. In the BTR pane: **⋯ › Claude bridge › On**.
-  3. **⋯ › Claude bridge › Copy Claude Code setup command**, paste it in a terminal, run it.
+  3. **⋯ › Claude bridge › Copy Claude Code setup command**, paste it in a terminal, run it. If the terminal says
+     `claude` isn't recognised (the Claude desktop app only, no CLI), add the server to `~/.claude.json` under
+     `"mcpServers"` instead: `"btr-solidworks": {"type": "http", "url": "http://127.0.0.1:47115/mcp",
+     "headers": {"Authorization": "Bearer <token from the copied command>"}}`.
   4. Restart Claude Code and run `/btr-cortex:setup` again.
 - **Tool fails with a connection error:** SOLIDWORKS isn't running, or the bridge is off in the pane.
 - **401:** the token changed. Run `claude mcp remove btr-solidworks`, then copy the setup command again.

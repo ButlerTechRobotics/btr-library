@@ -174,6 +174,33 @@ log.AppendLine(name + " at " + deg + " deg");
 
 For an elevator stage, skip the rotation: `m = { 1,0,0, 0,1,0, 0,0,1, home[0]*IN, (home[1]+lift)*IN, home[2]*IN, 1,0,0,0 }`.
 
+### 3b. An arm riding on an elevator
+
+Lift the carriage, then swing the arm about its pivot raised by the same lift. Tested 2026-12-15 (elevator-arm test
+concept): every pose matched the hand numbers to 0.01".
+
+```csharp
+double lift = 30, deg = 20;                                       // edit
+double[] carriageHome = { -2, 17, 0 };                            // edit: carriage centre where it was added, in
+double[] armHome = { 11, 22, 0 }, pivot = { -1, 22, 0 };          // edit: arm centre at 0°, and its pivot, elevator down
+
+const double IN = 0.0254;
+var asm = (IAssemblyDoc)doc;
+var mu = (IMathUtility)app.GetMathUtility();
+var car = (IComponent2)asm.GetComponentByName("Carriage-1");     // edit
+var arm = (IComponent2)asm.GetComponentByName("Arm-1");          // edit
+doc.Extension.StartRecordingUndoObject();
+car.Transform2 = (MathTransform)mu.CreateTransform(new double[] { 1,0,0, 0,1,0, 0,0,1,
+    carriageHome[0] * IN, (carriageHome[1] + lift) * IN, carriageHome[2] * IN, 1,0,0,0 });
+double a = deg * Math.PI / 180, c = Math.Cos(a), s = Math.Sin(a);
+double px = pivot[0], py = pivot[1] + lift, ox = armHome[0] - pivot[0], oy = armHome[1] - pivot[1];
+arm.Transform2 = (MathTransform)mu.CreateTransform(new double[] { c, s, 0, -s, c, 0, 0, 0, 1,
+    (px + c * ox - s * oy) * IN, (py + s * ox + c * oy) * IN, armHome[2] * IN, 1, 0, 0, 0 });
+doc.Extension.FinishRecordingUndoObject2("Pose lift " + lift + " arm " + deg, false);
+doc.EditRebuild3();
+doc.GraphicsRedraw2();
+```
+
 ## 4. Measure the robot
 
 Reports each component's box and the whole robot's extents, in inches. Use it to check the numbers you worked out
@@ -199,3 +226,15 @@ log.AppendLine("Robot: X " + (all[0] / IN).ToString("0.0") + ".." + (all[3] / IN
 ```
 
 `GetBox` is an axis-aligned box, slightly larger than the part when it's rotated. Good enough for a concept.
+
+The end effector's exact position: a point in the arm block's own coordinates (its tip is half its length along +X
+from its centre), moved by the component's transform. Add this to the measure code:
+
+```csharp
+var tipArm = (IComponent2)asm.GetComponentByName("Arm-1");       // edit
+double halfLength = 12;                                           // edit: half the arm block's length, in
+var mu = (IMathUtility)app.GetMathUtility();
+var tip = (double[])((IMathPoint)((IMathPoint)mu.CreatePoint(new double[] { halfLength * IN, 0, 0 }))
+    .MultiplyTransform(tipArm.Transform2)).ArrayData;
+log.AppendLine("Arm tip: (" + (tip[0] / IN).ToString("0.00") + ", " + (tip[1] / IN).ToString("0.00") + ") in");
+```
