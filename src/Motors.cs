@@ -101,69 +101,69 @@ namespace BtrLibrary
             }
             if (center == null) return $"couldn't find the motor's {m.CircleIn:0.###}\" bolt circle";
 
-            // A Kraken (and others) has screw holes on the same circle at BOTH ends, so the ring can include rear holes.
-            // The mounting face is the shaft end: find the shaft (thinnest round on the centre axis) and keep only the
-            // holes on its side of the motor.
-            // Middle of the housing: the biggest round on the centre axis (the motor's can).
-            var coaxial = g.Rounds.Where(r => !r.Concave && r.Mid != null && r.Parallel(center) && center.AxisDistance(r.O) < 0.0005).ToList();
-            var can = coaxial.OrderByDescending(r => r.R).FirstOrDefault();
-            var mids = g.Rounds.Where(r => r.Mid != null).Select(r => r.Mid).ToList();
-            var bodyMid = can?.Mid ?? (mids.Count == 0 ? center.O
-                : new[] { mids.Average(m => m[0]), mids.Average(m => m[1]), mids.Average(m => m[2]) });
-
-            // Shaft end, first choice: the end the motor reaches furthest past the middle of its can. The shaft sticks
-            // out an inch or more; the back has at most a cap. (Spline shafts often have no plain round faces, so
-            // "the thinnest round on the axis" found the back of a Kraken.) Uses the component's box, which lines up
-            // with the motor's axis for vendor models inserted square.
-            double[] shaftDir = null;
-            string how = null;
-            if (motor.GetBox(false, false) is double[] box && box.Length >= 6)
-                for (int k = 0; k < 3; k++)
-                {
-                    if (Math.Abs(center.A[k]) < 0.99) continue;
-                    double ahead = box[k + 3] - bodyMid[k], behind = bodyMid[k] - box[k];
-                    if (Math.Abs(ahead - behind) > 0.1 * In)
-                    {
-                        bool plus = ahead > behind;                       // shaft toward +axis k
-                        shaftDir = (center.A[k] > 0) == plus ? center.A : V.Neg(center.A);
-                        how = $"box: reaches {ahead / In:0.00}\" / {behind / In:0.00}\" either side of the can's middle";
-                    }
-                }
-            // Second choice: the thinnest round on the axis.
-            if (shaftDir == null)
-            {
-                var shaft = coaxial.Where(r => r.R < 0.006).OrderBy(r => r.R).FirstOrDefault();
-                if (shaft != null)
-                {
-                    double along = V.Dot(V.Sub(shaft.Mid, bodyMid), center.A);
-                    if (Math.Abs(along) > 0.002) { shaftDir = along > 0 ? center.A : V.Neg(center.A); how = "thinnest round on the axis"; }
-                }
-            }
-            MateLog.Write("motor shaft end: " + (how ?? "not found"));
-            if (shaftDir != null)
-            {
-                var front = ringHoles.Where(h => h.Mid != null && V.Dot(V.Sub(h.Mid, bodyMid), shaftDir) > 0).ToList();
-                if (front.Count >= 1) ringHoles = front;
-            }
-
-            // Mounting face: of the bolt holes' end faces that face the shaft's way, the one furthest toward the shaft
-            // (the front face, not the bottom of a blind tapped hole).
-            Flat motorFace = null; double bestT = double.MinValue;
+            // Which end is the front can't be told reliably from vendor geometry (Krakens have bolt holes on the same
+            // circle at both ends, spline shafts have no plain round faces, caps and rings fool "biggest/thinnest
+            // round" rules). So: try each flat the bolt holes end on, and keep the one that puts the motor's BODY on
+            // the motor side of the plate with only its shaft poking through.
+            var cands = new List<Flat>();
             foreach (var h in ringHoles)
                 foreach (var e in h.Ends)
                 {
-                    if (shaftDir != null && V.Dot(e.N, shaftDir) < 0.99) continue;
-                    double tpos = shaftDir != null ? V.Dot(e.P, shaftDir) : 0;
-                    if (motorFace == null || tpos > bestT) { bestT = tpos; motorFace = e; }
+                    if (Math.Abs(V.Dot(e.N, center.A)) < 0.99) continue;
+                    if (cands.Any(c => V.Dot(c.N, e.N) > 0.99 && Math.Abs(V.Dot(V.Sub(c.P, e.P), e.N)) < 0.0005)) continue;
+                    cands.Add(e);
                 }
+            if (cands.Count == 0 || m.Face == null) return "couldn't find the motor's mounting face";
+            MateLog.Write($"motor: {ringHoles.Count} bolt hole(s) on the {m.CircleIn:0.###}\" circle, {cands.Count} candidate face(s)");
 
             if (!Mater.Concentric(doc, m.Center.Ctx, center.Ctx)) return "the centre mate failed";
-            if (motorFace != null && m.Face != null
-                && !Mater.Coincident(doc, m.Face.Ctx, motorFace.Ctx, swMateAlign_e.swMateAlignANTI_ALIGNED))
-                return "centred, but the face mate failed";
-            if (!Mater.Concentric(doc, m.BoltHole.Ctx, ringHoles[0].Ctx))
+
+            Flat chosen = null; double bestScore = double.MinValue; int bestIdx = -1;
+            for (int i = 0; i < cands.Count; i++)
+            {
+                var mate = Mater.CoincidentMate(doc, m.Face.Ctx, cands[i].Ctx, swMateAlign_e.swMateAlignANTI_ALIGNED);
+                if (mate == null) continue;
+                doc.EditRebuild3();
+                Reach(motor, m.Face, out double outside, out double inside);
+                // Right: body (~4") outside, shaft (0.3"-2") inside. Score = body outside minus anything inside.
+                bool good = outside > inside && inside > 0.1 * In && inside < 2.5 * In;
+                double score = outside - inside + (good ? 1 : 0);
+                MateLog.Write($"motor face {i + 1}: {outside / In:0.00}\" outside the plate, {inside / In:0.00}\" inside{(good ? " - right" : "")}");
+                if (good) { chosen = cands[i]; bestIdx = i; break; }
+                if (score > bestScore) { bestScore = score; bestIdx = i; }
+                Mater.Delete(doc, mate);
+            }
+            if (chosen == null)
+            {
+                if (bestIdx < 0) return "centred, but the face mate failed";
+                chosen = cands[bestIdx];
+                if (Mater.CoincidentMate(doc, m.Face.Ctx, chosen.Ctx, swMateAlign_e.swMateAlignANTI_ALIGNED) == null)
+                    return "centred, but the face mate failed";
+                MateLog.Write($"motor: no face looked right, kept face {bestIdx + 1}");
+            }
+
+            // Line the bolt holes up, using a hole that ends on the chosen face.
+            var bolt = ringHoles.FirstOrDefault(h => h.Ends.Any(e => V.Dot(e.N, chosen.N) > 0.99
+                                                     && Math.Abs(V.Dot(V.Sub(e.P, chosen.P), chosen.N)) < 0.0005)) ?? ringHoles[0];
+            if (!Mater.Concentric(doc, m.BoltHole.Ctx, bolt.Ctx))
                 return "on, but its bolt holes aren't lined up (turn it by hand)";
             return null;
+        }
+
+        /// <summary>How far the component reaches past the plate face, on the face's side (outside) and through it
+        /// (inside). From the corners of its assembly-space box, so a little generous when it's not square.</summary>
+        private static void Reach(IComponent2 comp, Flat face, out double outside, out double inside)
+        {
+            outside = inside = 0;
+            if (!(comp.GetBox(false, false) is double[] b) || b.Length < 6) return;
+            double lo = double.MaxValue, hi = double.MinValue;
+            for (int k = 0; k < 8; k++)
+            {
+                var c = new[] { b[(k & 1) == 0 ? 0 : 3], b[(k & 2) == 0 ? 1 : 4], b[(k & 4) == 0 ? 2 : 5] };
+                double d = V.Dot(V.Sub(c, face.P), face.N);
+                lo = Math.Min(lo, d); hi = Math.Max(hi, d);
+            }
+            outside = Math.Max(0, hi); inside = Math.Max(0, -lo);
         }
     }
 }

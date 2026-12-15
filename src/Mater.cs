@@ -141,9 +141,17 @@ namespace BtrLibrary
             Make(doc, swMateType_e.swMatePARALLEL, a, b, swMateAlign_e.swMateAlignCLOSEST, false);
 
         /// <summary>A distance mate between two parallel faces (AddMate5). Returns the mate feature, or null.</summary>
-        public static object Distance(IModelDoc2 doc, object a, object b, double metres, bool flip)
+        public static object Distance(IModelDoc2 doc, object a, object b, double metres, bool flip) =>
+            AddMate(doc, swMateType_e.swMateDISTANCE, swMateAlign_e.swMateAlignCLOSEST, a, b, metres, flip);
+
+        /// <summary>A coincident mate that returns its feature (so it can be deleted again), or null.</summary>
+        public static object CoincidentMate(IModelDoc2 doc, object a, object b, swMateAlign_e align) =>
+            AddMate(doc, swMateType_e.swMateCOINCIDENT, align, a, b, 0, false);
+
+        private static object AddMate(IModelDoc2 doc, swMateType_e type, swMateAlign_e align, object a, object b, double metres, bool flip)
         {
-            if (a == null || b == null) { MateLog.Write("distance: missing entity"); return null; }
+            string what = type == swMateType_e.swMateDISTANCE ? "distance" : type.ToString();
+            if (a == null || b == null) { MateLog.Write(what + ": missing entity"); return null; }
             var assy = (IAssemblyDoc)doc;
             try
             {
@@ -153,13 +161,13 @@ namespace BtrLibrary
                 bool s1 = a is IEntity ea && ea.Select4(true, sd);
                 bool s2 = b is IEntity eb && eb.Select4(true, sd);
                 int err = 0;
-                var mate = assy.AddMate5((int)swMateType_e.swMateDISTANCE, (int)swMateAlign_e.swMateAlignCLOSEST, flip,
+                var mate = assy.AddMate5((int)type, (int)align, flip,
                                          metres, metres, metres, 1, 1, 0, 0, 0, false, false, 0, out err);
                 doc.ClearSelection2(true);
-                if (mate == null) MateLog.Write($"distance FAILED: {(swAddMateError_e)err}; selected {s1}/{s2}; {Describe(a)} / {Describe(b)}");
+                if (mate == null) MateLog.Write($"{what} FAILED: {(swAddMateError_e)err}; selected {s1}/{s2}; {Describe(a)} / {Describe(b)}");
                 return mate;
             }
-            catch (Exception ex) { MateLog.Write("distance FAILED: " + ex.Message); return null; }
+            catch (Exception ex) { MateLog.Write(what + " FAILED: " + ex.Message); return null; }
         }
 
         /// <summary>Deletes a mate made a moment ago (to try it the other way round).</summary>
