@@ -68,6 +68,10 @@ two monitors (144 and 96 DPI), Avast installed.
 - **Never use `IFace2.GetTessTriangles`/`GetTessNorms` on a hidden document.** They read the display tessellation, which a
   never-shown doc doesn't have → access violation in slduiu (`GetTessTriangleCount`), crashed SW 2026-11-18. Use the
   kernel tessellator `IBody2.GetTessellation(null)` → `ITessellation` (facets → fins → vertices), as in `Inserter.AddBody`.
+- **Never sketch in a hidden new document.** `DocumentVisible(false)` + `NewDocument` + SketchManager calls crashed
+  SOLIDWORKS 2026 (RPC_E_SERVERFAULT in CreateCenterRectangle, then a crash dump, 2026-12-14). Generated parts
+  (Hardware.Ensure) are built in a visible window with `DisplayWhenAdded = false`. The user's doc is re-activated
+  before the temp part is closed. Opening EXISTING files hidden (insert, STEP conversion, previews) is fine.
 - All SOLIDWORKS API calls happen on the UI thread (task pane event handlers). Background threads only for file IO / HTTP.
 - `DisplayWindowFromHandlex64` hosts the WinForms control — no COM-visible UserControl needed.
 - Theme must match the BTR web apps (CSS vars in btr-calc `index.html`): charcoal bar `#181818`, 325 blue `#0b3bbf`,
@@ -118,7 +122,7 @@ against the real API, so expect to debug these first:
 - Mates via CreateMateData/CreateMate (concentric, coincident, parallel). Hex = two ANTI_ALIGNED flat coincidents
   (sits in a corner of the clearance, ~0.1 mm off centre). Hole vs shaft = inner/outer loop of the adjacent flat.
 - Hardware is generated with FeatureExtrusion2 on the first RefPlane (Front) of the default part template, in a
-  hidden NewDocument. Needs a default part template set in Tools > Options.
+  visible NewDocument (see the hidden-sketch rule above). Needs a default part template set in Tools > Options.
 - Hotkeys swallow A / Shift+A only when GetFocus() is the active assembly's ModelView HWND (or a child) and no
   sketch is open. Toggle: Settings.Hotkeys (⋯ menu).
 - Auto-assembler skips components whose path is in the library folder; "outer" face = the hole end facing away

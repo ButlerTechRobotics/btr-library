@@ -10,8 +10,11 @@ suggest updating this file.
 Rules for every snippet:
 - C# 5 only: no `$"..."`, no `=>` members, no `?.` on value types. Write `"a" + b`.
 - Units are **metres** (`IN = 0.0254`). Angles are radians.
-- Never close or switch away from the user's active document for good. New parts are made hidden, and the
-  assembly is activated again before anything is closed.
+- Never close or switch away from the user's active document for good. Activate the assembly again before closing
+  anything you opened.
+- **Never sketch in a hidden document** (`DocumentVisible(false)` + `NewDocument`): it crashed SOLIDWORKS 2026.
+  New parts are made in a normal window (it flashes up), with `SketchManager.DisplayWhenAdded = false` while drawing.
+  Opening existing files hidden is fine.
 - Wrap changes to the user's assembly in `StartRecordingUndoObject` / `FinishRecordingUndoObject2` so one Ctrl+Z undoes them.
 
 ## Robot coordinates (concept assemblies)
@@ -36,6 +39,7 @@ log.AppendLine(ok ? "Saved " + path : "Save failed, error " + e);
 ## 2. Add a block
 
 Makes a box part (or reuses the file if it exists) and puts its centre at (x, y, z) in the open assembly.
+A new part's window flashes up while it's built.
 
 ```csharp
 // edit: file, size and place in inches, colour 0..1
@@ -51,21 +55,25 @@ string asmTitle = doc.GetTitle();
 IModelDoc2 part = null;
 bool made = false;
 
-app.DocumentVisible(false, (int)swDocumentTypes_e.swDocPART);
-try
+int oe = 0, ow = 0;
+if (System.IO.File.Exists(path))
 {
-    int oe = 0, ow = 0;
-    if (System.IO.File.Exists(path))
+    // Opening an existing file hidden is fine.
+    app.DocumentVisible(false, (int)swDocumentTypes_e.swDocPART);
+    try
+    {
         part = (IModelDoc2)app.OpenDoc6(path, (int)swDocumentTypes_e.swDocPART,
             (int)swOpenDocOptions_e.swOpenDocOptions_Silent, "", ref oe, ref ow);
-    else
-    {
-        part = (IModelDoc2)app.NewDocument(app.GetUserPreferenceStringValue(
-            (int)swUserPreferenceStringValue_e.swDefaultTemplatePart), 0, 0, 0);
-        made = true;
     }
+    finally { app.DocumentVisible(true, (int)swDocumentTypes_e.swDocPART); }
 }
-finally { app.DocumentVisible(true, (int)swDocumentTypes_e.swDocPART); }
+else
+{
+    // A NEW part must be visible: sketching in a hidden document crashed SOLIDWORKS 2026.
+    part = (IModelDoc2)app.NewDocument(app.GetUserPreferenceStringValue(
+        (int)swUserPreferenceStringValue_e.swDefaultTemplatePart), 0, 0, 0);
+    made = true;
+}
 if (part == null) { log.AppendLine("Couldn't open or make the part (is a default part template set?)."); return null; }
 
 try
@@ -79,6 +87,7 @@ try
         front.Select2(false, 0);
         part.SketchManager.InsertSketch(true);
         part.SketchManager.AddToDB = true;
+        part.SketchManager.DisplayWhenAdded = false;
         part.SketchManager.CreateCenterRectangle(0, 0, 0, w * IN / 2, h * IN / 2, 0);
         part.SketchManager.AddToDB = false;
         var feat = part.FeatureManager.FeatureExtrusion2(true, false, false,

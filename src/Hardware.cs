@@ -148,10 +148,11 @@ namespace BtrLibrary
                 throw new InvalidOperationException(
                     "SOLIDWORKS has no default part template, so BTR can't make hardware. Set one in Tools > Options > Default Templates.");
 
+            // NOT hidden: sketching in a document made with DocumentVisible(false) crashed SOLIDWORKS 2026
+            // (RPC_E_SERVERFAULT in SketchManager, 2026-12-14). The new part flashes up, then the user's document is
+            // activated again BEFORE the part is closed (closing the active doc crashed it on 2026-11-18).
             string active = (app.ActiveDoc as IModelDoc2)?.GetTitle();
-            IModelDoc2 doc;
-            using (Inserter.Hidden(app))
-                doc = app.NewDocument(template, 0, 0, 0) as IModelDoc2;
+            var doc = app.NewDocument(template, 0, 0, 0) as IModelDoc2;
             if (doc == null) throw new InvalidOperationException("SOLIDWORKS couldn't make a new part for " + name + ".");
 
             try
@@ -179,10 +180,11 @@ namespace BtrLibrary
             front.Select2(false, 0);
             var sk = doc.SketchManager;
             sk.InsertSketch(true);
-            bool db = sk.AddToDB;
+            bool db = sk.AddToDB, show = sk.DisplayWhenAdded;
             sk.AddToDB = true;
+            sk.DisplayWhenAdded = false;
             try { draw(sk); }
-            finally { sk.AddToDB = db; }
+            finally { sk.AddToDB = db; sk.DisplayWhenAdded = show; }
 
             var feat = doc.FeatureManager.FeatureExtrusion2(true, false, reverse,
                 (int)swEndConditions_e.swEndCondBlind, 0, depth, 0,
