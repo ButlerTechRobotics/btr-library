@@ -134,3 +134,9 @@ Needs 9b working and "Allow Claude to run code" ticked. Use a scratch robot fold
 ## Notes / failures
 
 (write here as you test)
+
+- 2026-12-14, §9 auto-assembler, one plate + one bearing hole: parts went in with no mates. Cause: plate faces read at
+  planning time went stale once parts were added. Fixed in 32cd866 (persistent face IDs + mate log). Mates then
+  worked, but the flange floated: the WCP bearing's relief groove hid the flange underside, and one plate gave no
+  outer side. Fixed in b3788de (shoulder search past the groove, flange on the side facing the viewer).
+  **Retested: bearing seated correctly.**
