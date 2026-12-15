@@ -102,6 +102,42 @@ namespace BtrLibrary
             set => Set("BridgeToken", value ?? "");
         }
 
+        /// <summary>Last Lighten settings ("Name=value;..." in mm; hole choices aren't kept, they belong to one face).</summary>
+        internal static LightenParams LightenParams()
+        {
+            var p = new LightenParams();
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            foreach (var kv in (Get("Lighten") ?? "").Split(';'))
+            {
+                var parts = kv.Split('=');
+                if (parts.Length != 2) continue;
+                string k = parts[0], v = parts[1];
+                double.TryParse(v, System.Globalization.NumberStyles.Float, inv, out double d);
+                switch (k)
+                {
+                    case "OuterWall": p.OuterWall = d; break;
+                    case "RibWidth": p.RibWidth = d; break;
+                    case "HoleWall": p.HoleWall = d; break;
+                    case "FilletRadius": p.FilletRadius = d; break;
+                    case "CellSize": p.CellSize = d; break;
+                    case "Angle": p.Angle = d; break;
+                    case "RoundReflex": p.RoundReflex = v == "1"; break;
+                    case "Pattern": if (Enum.TryParse(v, out LightenPattern pat)) p.Pattern = pat; break;
+                }
+            }
+            return p;
+        }
+
+        internal static void SaveLightenParams(LightenParams p)
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            Set("Lighten", string.Join(";",
+                "OuterWall=" + p.OuterWall.ToString("R", inv), "RibWidth=" + p.RibWidth.ToString("R", inv),
+                "HoleWall=" + p.HoleWall.ToString("R", inv), "FilletRadius=" + p.FilletRadius.ToString("R", inv),
+                "CellSize=" + p.CellSize.ToString("R", inv), "Angle=" + p.Angle.ToString("R", inv),
+                "RoundReflex=" + (p.RoundReflex ? "1" : "0"), "Pattern=" + p.Pattern));
+        }
+
         private static string Get(string name)
         {
             using (var key = Registry.CurrentUser.OpenSubKey(KeyPath))

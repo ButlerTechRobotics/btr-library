@@ -136,6 +136,7 @@ namespace BtrLibrary
             keys.CheckedChanged += (s, e) => Settings.Hotkeys = keys.Checked;
             _menu.Items.Add("Part search…   (A)", null, (s, e) => QuickSearch());
             _menu.Items.Add("Auto-assemble…   (Shift+A)", null, (s, e) => AutoAssemble());
+            _menu.Items.Add("Lighten selected face…", null, (s, e) => LightenFace());
             _menu.Items.Add("Show mate log", null, (s, e) =>
             {
                 if (System.IO.File.Exists(MateLog.PathName)) System.Diagnostics.Process.Start("notepad.exe", "\"" + MateLog.PathName + "\"");
@@ -814,6 +815,9 @@ namespace BtrLibrary
 
         /// <summary>Shift+A: plan and build bearings, shafts, motors and screws from the plates' holes.</summary>
         public void AutoAssemble() => Run(() => AutoAssembler.Run(_app, _items, Report));
+
+        /// <summary>BTR Lighten: pockets and ribs cut into the selected flat face of a part.</summary>
+        public void LightenFace() => Run(() => LightenSw.Run(_app, Report));
 
         private void Report(string text, bool bad)
         {
