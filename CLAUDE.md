@@ -211,7 +211,9 @@ page through Claude in Chrome. A desktop app can't be driven that way, so the ad
 pointing at this repo, `enabledPlugins["btr-cortex@btr"]`; no `claude` CLI here). /concept was then followed step by
 step on a TEST game (made-up rules) and an elevator-arm brief in a scratch work folder: 4 blocks, frame fixed, three
 poses measured, saved in stow, concept file with numbers block written. Measured poses matched the hand numbers to
-0.01". Added pattern 3b (arm riding on an elevator) and the arm-tip measure. Not yet run: setup, kickoff, brief, compare,
+0.01". Concepts now get real mates (pattern 3: fixed structure, sliders with a limit distance, hinges through
+pivot holes with a limit angle), and poses are set through the limit mates' D1 values (3b): once mated, setting
+Transform2 is undone by the rebuild. The slider's limit distance solved below the frame until flip = true. Not yet run: setup, kickoff, brief, compare,
 detail, checklist, calc as real slash commands.
 
 `plugin/` is a Claude Code plugin (`btr-cortex`), listed by the repo-root `.claude-plugin/marketplace.json` (marketplace
