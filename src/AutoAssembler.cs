@@ -89,11 +89,16 @@ namespace BtrLibrary
             var holes = new List<Round>();
             string lib = Settings.LibraryRoot;
             var centroid = new double[3]; int nc = 0;
+            var fillers = new List<Round>();   // pins, pilots, shanks and bosses of parts already in (library + generated hardware)
             foreach (var o in Geo.Arr(assy.GetComponents(true)))
             {
                 if (!(o is IComponent2 c) || c.IsSuppressed()) continue;
                 string path = c.GetPathName() ?? "";
-                if (path.StartsWith(lib, StringComparison.OrdinalIgnoreCase) || path.IndexOf("BtrLibrary", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                if (path.StartsWith(lib, StringComparison.OrdinalIgnoreCase) || path.IndexOf("BtrLibrary", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    try { fillers.AddRange(Geo.Collect(app, c).Rounds.Where(r => !r.Concave)); } catch { }
+                    continue;
+                }
                 if (!(c.GetModelDoc2() is IPartDoc)) continue;
                 var g = Geo.Collect(app, c);
                 foreach (var r in g.Rounds.Where(r => r.Concave && r.Ends.Count > 0))
@@ -104,6 +109,13 @@ namespace BtrLibrary
             }
             if (nc > 0) centroid = V.Mul(centroid, 1.0 / nc);
             var used = new HashSet<Round>();
+
+            // Holes that already have something in them (from an earlier Shift+A, or put in by hand) are left alone.
+            int filled = 0;
+            foreach (var h in holes)
+                if (fillers.Any(r => Fills(r, h))) { used.Add(h); filled++; }
+            if (filled > 0)
+                notes.Insert(0, $"{filled} hole(s) already have a part in them, so they're left alone");
 
             // Face of a hole that looks out of the assembly (away from the middle of all the holes). When every hole is in
             // one plate, "away from the middle" is sideways and says nothing, so use the side the user is looking at.
@@ -259,6 +271,17 @@ namespace BtrLibrary
                 if (it != null) return it;
             }
             return null;
+        }
+
+        /// <summary>Is this round (a bearing pilot, screw shank, motor boss...) sitting in that hole: same axis, and its
+        /// length overlaps the hole's length?</summary>
+        private static bool Fills(Round r, Round hole)
+        {
+            if (!r.Parallel(hole) || hole.AxisDistance(r.O) > 0.001 || r.R > hole.R * 1.05) return false;
+            var hm = hole.Mid ?? hole.O; var rm = r.Mid ?? r.O;
+            double Half(Round x, double[] m) => x.Ends.Count == 0 ? 0.5 * In : x.Ends.Max(e => Math.Abs(V.Dot(V.Sub(e.P, m), x.A)));
+            double gap = Math.Abs(V.Dot(V.Sub(rm, hm), hole.A));
+            return gap <= Half(hole, hm) + Half(r, rm) + 0.02 * In;
         }
 
         /// <summary>How much a direction (assembly space) points out of the screen toward the user: +1 straight at them.</summary>
