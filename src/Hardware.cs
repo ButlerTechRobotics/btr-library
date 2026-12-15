@@ -207,6 +207,7 @@ namespace BtrLibrary
 
             string active = (app.ActiveDoc as IModelDoc2)?.GetTitle();
             IModelDoc2 doc;
+            bool wasOpen = false;
             if (!exists)
             {
                 string template = app.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swDefaultTemplatePart);
@@ -214,6 +215,13 @@ namespace BtrLibrary
                     throw new InvalidOperationException(
                         "SOLIDWORKS has no default part template, so BTR can't make hardware. Set one in Tools > Options > Default Templates.");
                 doc = app.NewDocument(template, 0, 0, 0) as IModelDoc2;
+            }
+            else if (app.GetOpenDocumentByName(path) is IModelDoc2 open)
+            {
+                // Already loaded (e.g. inserted earlier, so open hidden): edit that copy. Calling OpenDoc6 on a file
+                // that is already open threw RPC_E_SERVERFAULT and hung SOLIDWORKS (2026-12-15).
+                doc = open;
+                wasOpen = true;
             }
             else
             {
@@ -255,7 +263,9 @@ namespace BtrLibrary
             finally
             {
                 if (active != null) Inserter.EnsureActive(app, active);
-                app.CloseDoc(exists ? path : doc.GetTitle());
+                // By full path: CloseDoc(GetTitle()) silently left the new part open (2026-12-15). A part that was
+                // already open before (in use by an assembly) stays open.
+                if (!wasOpen) app.CloseDoc(path);
             }
         }
 
@@ -324,7 +334,7 @@ namespace BtrLibrary
             finally
             {
                 if (active != null) Inserter.EnsureActive(app, active);
-                app.CloseDoc(doc.GetTitle());
+                app.CloseDoc(File.Exists(path) ? path : doc.GetTitle());
             }
             return path;
         }
