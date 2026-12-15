@@ -13,6 +13,8 @@ internal static class Program
     static int Main(string[] args)
     {
         string folder = args.Length > 0 ? args[0] : Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.MyDocuments), "BTR Test Gearbox");
+        // Optional name prefix: SOLIDWORKS won't open two files with the same name, so a second copy needs other names.
+        string pre = args.Length > 1 ? args[1] + " " : "";
         Directory.CreateDirectory(folder);
 
         ISldWorks app;
@@ -30,8 +32,8 @@ internal static class Program
         var corners = new[] { new[] { -2.625, -1.625 }, new[] { 2.625, -1.625 }, new[] { -2.625, 1.625 }, new[] { 2.625, 1.625 } };
         const double bolt = 0.201, bearing = 1.125, motorCenter = 1.1;
 
-        string plateA = Path.Combine(folder, "Plate A (motor side).SLDPRT");
-        string plateB = Path.Combine(folder, "Plate B (outer).SLDPRT");
+        string plateA = Path.Combine(folder, pre + "Plate A (motor side).SLDPRT");
+        string plateB = Path.Combine(folder, pre + "Plate B (outer).SLDPRT");
 
         MakePlate(app, partTpl, plateA, sk =>
         {
@@ -51,7 +53,7 @@ internal static class Program
         });
 
         // Assembly: plate A at z 0..0.25, plate B at z 1.75..2.0 (1.5" gap), both fixed.
-        string asmPath = Path.Combine(folder, "Test Gearbox.SLDASM");
+        string asmPath = Path.Combine(folder, pre + "Test Gearbox.SLDASM");
         var asmDoc = (IModelDoc2)app.NewDocument(asmTpl, 0, 0, 0);
         var asm = (IAssemblyDoc)asmDoc;
         int e = 0, w = 0;

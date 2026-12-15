@@ -27,7 +27,7 @@ namespace BtrLibrary
         public int BeltTeeth;
         public double NominalCIn;     // C-C the belt is made for
         public string Text(string la, string lb) =>
-            $"{A.Teeth}T on {la} + {B.Teeth}T on {lb}, {BeltTeeth}T {A.Profile} {A.WidthMm}mm belt ({(double)B.Teeth / A.Teeth:0.##}:1)";
+            $"{A.Teeth}T on {la} + {B.Teeth}T on {lb}, {BeltTeeth}T {A.Profile} {A.WidthMm}mm belt";
     }
 
     /// <summary>

@@ -24,6 +24,8 @@ namespace BtrLibrary
         public Hex ShaftHex;     // hex shaft: set once the shaft exists
         public Round Center;     // motor: the plate's middle hole
         public Flat MotorFace;   // motor: the plate face the motor sits on
+        public List<IComponent2> Plates = new List<IComponent2>();   // the plate(s) it goes through
+        public double FlangeClear;   // set at build: a bearing flange inside the motor plate, gears must clear it (m)
         public double[] O, A;
         public Bore Bore = Bore.Hex;
         public string Label;
@@ -94,15 +96,19 @@ namespace BtrLibrary
         public static bool Parallel(GearAxis a, GearAxis b) => Math.Abs(V.Dot(a.A, b.A)) > 0.9995;
 
         /// <summary>Puts both gears on and keeps them in one plane (they still slide together along the shafts).</summary>
-        public static string Build(ISldWorks app, IModelDoc2 doc, GearItem ga, GearAxis a, GearItem gb, GearAxis b, List<IComponent2> added) =>
-            PlacePair(app, doc, ga.Item, a, gb.Item, b, added, out _, out _);
+        public static string Build(ISldWorks app, IModelDoc2 doc, GearItem ga, GearAxis a, GearItem gb, GearAxis b, List<IComponent2> added,
+                                   double gap = 0) =>
+            PlacePair(app, doc, ga.Item, a, gb.Item, b, added, out _, out _, gap);
+
+        /// <summary>Outside radius of a 20DP gear (m); WCP's small pinions are cut to their centre-distance size.</summary>
+        public static double OuterR(GearItem g) => (g.CdTeeth + 2) / (2 * DP) * In;
 
         /// <summary>
         /// Puts one part on each axis (gears, pulleys, sprockets) and keeps them in one plane: the face of each that is
         /// furthest along the axis, flush with each other. They still slide together along the shafts.
         /// </summary>
         public static string PlacePair(ISldWorks app, IModelDoc2 doc, LibraryItem ia, GearAxis a, LibraryItem ib, GearAxis b,
-                                       List<IComponent2> added, out CompGeo geoA, out CompGeo geoB)
+                                       List<IComponent2> added, out CompGeo geoA, out CompGeo geoB, double gap = 0)
         {
             var ca = Inserter.AddComponents(app, doc, ia, "", 1)[0]; added.Add(ca);
             string err = OnAxis(app, doc, ca, a, out geoA);
@@ -118,7 +124,8 @@ namespace BtrLibrary
 
             // Axial position: on a motor, the pinion sits just inside the motor plate (1/16" off its inner face), which
             // takes the gear on the other axis with it. On two shafts there's no obvious spot, so they're left to slide.
-            if (err == null && a.Center != null) err = NearPlate(app, doc, ca, a);
+            if (err == null && a.Center != null)
+                err = NearPlate(app, doc, ca, a, Math.Max(PlateGap, Math.Max(gap, b.FlangeClear)));
             return err;
         }
 
@@ -126,7 +133,7 @@ namespace BtrLibrary
 
         /// <summary>Distance mate from the motor plate's inner face (the mount hole's end away from the motor) to the
         /// pinion face that looks at it; checks which side it landed on and flips it if needed.</summary>
-        private static string NearPlate(ISldWorks app, IModelDoc2 doc, IComponent2 gear, GearAxis ax)
+        private static string NearPlate(ISldWorks app, IModelDoc2 doc, IComponent2 gear, GearAxis ax, double gapM)
         {
             var hole = ax.Center;
             if (hole.Ends.Count < 2 || ax.MotorFace == null) return null;
@@ -141,7 +148,7 @@ namespace BtrLibrary
                 var face = g.Flats.Where(f => V.Dot(f.N, inner.N) < -0.999)
                                   .OrderBy(f => Math.Abs(V.Dot(V.Sub(f.P, inner.P), inner.N))).FirstOrDefault();
                 if (face == null) return "pinion on, but no flat face on it to space it off the plate";
-                var mate = Mater.Distance(doc, inner.Ctx, face.Ctx, PlateGap, attempt == 1);
+                var mate = Mater.Distance(doc, inner.Ctx, face.Ctx, gapM, attempt == 1);
                 if (mate == null) return "pinion on, but its spacing mate failed (slide it into place)";
                 doc.EditRebuild3();
                 var now = Geo.Collect(app, gear).Flats.Where(f => V.Dot(f.N, inner.N) < -0.999)

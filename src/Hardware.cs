@@ -54,10 +54,11 @@ namespace BtrLibrary
             });
 
         public static string Nut(ISldWorks app, ScrewSize s) =>
-            Ensure(app, $"Nylock Nut {s.FileTag}", doc =>
+            // Name changed from "Nylock Nut <size>": files under the old name were undersized across the flats.
+            Ensure(app, $"{s.FileTag} Nylock Nut", doc =>
                 Extrude(doc, sk =>
                 {
-                    sk.CreatePolygon(0, 0, 0, s.NutAF * In / 2, 0, 0, 6, true);
+                    Hexagon(sk, s.NutAF * In);
                     sk.CreateCircleByRadius(0, 0, 0, s.Major * In / 2);
                 }, s.NutH * In, false));
 
@@ -72,12 +73,11 @@ namespace BtrLibrary
         /// <summary>Hex shaft with a #10-32 tap-drill hole down the middle (FRC shafts are tapped), which also gives
         /// the mates a round face on the axis.</summary>
         public static string HexShaft(ISldWorks app, double afIn, double lengthIn) =>
-            Ensure(app, $"Hex Shaft {Fmt(afIn)} x {Fmt(lengthIn)}", doc =>
+            // Name changed from "Hex Shaft 0.5in x 2in": files under the old name were made 0.433" across the flats.
+            Ensure(app, $"{Fmt(afIn)} Hex Shaft x {Fmt(lengthIn)}", doc =>
                 Extrude(doc, sk =>
                 {
-                    // inscribed = false: the circle is INSIDE the hexagon, so afIn is across the flats. (true made a
-                    // 0.5" shaft 0.433" across the flats, which rattled in 0.501" bores; found 2026-12-14.)
-                    sk.CreatePolygon(0, 0, 0, afIn * In / 2, 0, 0, 6, false);
+                    Hexagon(sk, afIn * In);
                     sk.CreateCircleByRadius(0, 0, 0, 0.159 * In / 2);
                 }, lengthIn * In, false));
 
@@ -96,6 +96,21 @@ namespace BtrLibrary
                     Loop(sk, r1 - inner, r2 - inner, c);
                     Loop(sk, r1 + back, r2 + back, c);
                 }, widthMm / 1000.0, false));
+        }
+
+        /// <summary>
+        /// A hexagon <paramref name="af"/> across the flats (m), centred on the origin, as six lines with corners at
+        /// AF/sqrt(3). Not CreatePolygon: it always puts its point on a corner whatever its "inscribed" flag says, so
+        /// a 0.5" shaft came out 0.433" across the flats (found 2026-12-14).
+        /// </summary>
+        private static void Hexagon(ISketchManager sk, double af)
+        {
+            double rc = af / Math.Sqrt(3);
+            for (int i = 0; i < 6; i++)
+            {
+                double a0 = i * Math.PI / 3, a1 = (i + 1) * Math.PI / 3;
+                sk.CreateLine(rc * Math.Cos(a0), rc * Math.Sin(a0), 0, rc * Math.Cos(a1), rc * Math.Sin(a1), 0);
+            }
         }
 
         /// <summary>Two arcs joined by their outside tangent lines: the outline of a belt round two pulleys.</summary>

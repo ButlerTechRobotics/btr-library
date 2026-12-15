@@ -84,12 +84,17 @@ namespace BtrLibrary
         }
 
         /// <summary>Mates an inserted motor onto the mount. Null on success, else why not.</summary>
-        public static string Mate(ISldWorks app, IModelDoc2 doc, IComponent2 motor, MotorMount m)
+        public static string Mate(ISldWorks app, IModelDoc2 doc, IComponent2 motor, MotorMount m) => Mate(app, doc, motor, m, out _);
+
+        /// <param name="bodyR">radius of the motor's body (biggest round on its axis), m; 0 if unknown.</param>
+        public static string Mate(ISldWorks app, IModelDoc2 doc, IComponent2 motor, MotorMount m, out double bodyR)
         {
+            bodyR = 0;
             if (m.Face == null) return "no plate face to mount the motor on";
             var plan = Plan(app, motor, m.CircleIn, m.Center.R);
             foreach (var line in plan.Log) MateLog.Write(line);
             if (plan.Error != null) return plan.Error;
+            bodyR = plan.BodyR;
 
             if (!Mater.Concentric(doc, m.Center.Ctx, plan.Center.Ctx)) return "the centre mate failed";
             // Plate face normal points out toward the motor, the motor's front face normal points out along the shaft:
@@ -108,6 +113,7 @@ namespace BtrLibrary
         {
             public Round Center, Bolt;
             public Flat Face;
+            public double BodyR;
             public string Error;
             public List<string> Log = new List<string>();
         }
@@ -139,6 +145,8 @@ namespace BtrLibrary
             if (center == null) { plan.Error = $"couldn't find the motor's {circleIn:0.###}\" bolt circle"; return plan; }
             plan.Center = center;
             var O = center.O; var A = center.A;
+            plan.BodyR = g.Rounds.Where(r => !r.Concave && r.Parallel(center) && center.AxisDistance(r.O) < 0.0005)
+                                 .Select(r => r.R).DefaultIfEmpty(0).Max();
 
             var axes = new Dictionary<string, PartAxis>();
             PartAxis AxisFor(IComponent2 c)

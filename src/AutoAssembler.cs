@@ -34,7 +34,12 @@ namespace BtrLibrary
             public string Text;
             public bool On = true;
         }
-        private sealed class MotorJob : Job { public LibraryItem Item; public MotorMount Mount; public GearAxis Axis; }
+        private sealed class MotorJob : Job
+        {
+            public LibraryItem Item; public MotorMount Mount; public GearAxis Axis;
+            public List<Round> Ring;          // the plate's motor screw holes (screw heads end up inside the gearbox)
+            public double CanR;               // set at build: radius of the motor's body (m)
+        }
         private sealed class BearingJob : Job { public LibraryItem Item; public Round Hole; public Flat Face; public IComponent2 Placed; }
         private sealed class ShaftJob : Job { public BearingJob A, B; public double LengthIn; public Flat EndFace; public GearAxis Axis; }
         /// <summary>Gears or pulleys+belt between two axes; the user picks one of the Choices.</summary>
@@ -44,6 +49,7 @@ namespace BtrLibrary
             public bool IsBelt;
             public List<string> Choices = new List<string>();
             public List<Func<List<IComponent2>, string>> Builders = new List<Func<List<IComponent2>, string>>();
+            public List<double> Ratios = new List<double>();
             public int Choice;
         }
         private sealed class ScrewJob : Job { public BoltJob Bolt; }
@@ -154,7 +160,9 @@ namespace BtrLibrary
                     jobs.Add(new MotorJob
                     {
                         Item = motor, Mount = new MotorMount { Center = c, BoltHole = ring[0], Face = face, CircleIn = circle },
-                        Axis = new GearAxis { Center = c, MotorFace = face, O = c.O, A = c.A, Bore = Gears.BoreForMotor(motor), Label = motor.Name },
+                        Axis = new GearAxis { Center = c, MotorFace = face, O = c.O, A = c.A, Bore = Gears.BoreForMotor(motor), Label = motor.Name,
+                                              Plates = { c.Comp } },
+                        Ring = ring,
                         Text = $"{motor.Name} ({circle:0.###}\" mount)",
                     });
                     used.Add(c); foreach (var h in ring) used.Add(h);
@@ -185,13 +193,13 @@ namespace BtrLibrary
                 jobs.Add(new ShaftJob
                 {
                     A = a, B = b, LengthIn = len, EndFace = a.Face,
-                    Axis = new GearAxis { O = a.Hole.O, A = a.Hole.A, Bore = Bore.Hex },
+                    Axis = new GearAxis { O = a.Hole.O, A = a.Hole.A, Bore = Bore.Hex, Plates = { a.Hole.Comp, b.Hole.Comp } },
                     Text = $"1/2\" hex shaft, {Hardware.Fmt(len).Replace("in", "\"")} long",
                 });
             }
 
             // 3. Gears between motors/shafts whose distance is a 20DP centre distance the library has gears for.
-            PlanPairs(app, doc, jobs, items, notes);
+            PlanPairs(app, doc, jobs, items, notes, holes);
 
             // 4. Screws through clearance holes that line up across two parts.
             foreach (var h in holes.Where(h => !used.Contains(h) && ScrewSize.ForHole(h.DiaIn) != null).ToList())
@@ -209,7 +217,53 @@ namespace BtrLibrary
             return jobs;
         }
 
-        private static void PlanPairs(ISldWorks app, IModelDoc2 doc, List<Job> jobs, List<LibraryItem> items, List<string> notes)
+        /// <summary>
+        /// Whether gears of outside radius ra (on a) and rb (on b) fit: inside the plates, clear of other shafts and
+        /// motors, clear of spacers. Returns -1 if not, else how far off the plate they must sit (m) to clear the
+        /// motor screws' heads (0 = the normal 1/16").
+        /// </summary>
+        private static double Room(GearAxis a, double ra, GearAxis b, double rb, List<GearAxis> axes, List<MotorJob> motors,
+                                   List<Round> holes, out string why)
+        {
+            why = null;
+            double gap = 0;
+            foreach (var g in new[] { Tuple.Create(a, ra), Tuple.Create(b, rb) })
+            {
+                var on = g.Item1; double r = g.Item2;
+                // Other shafts and motors.
+                foreach (var x in axes)
+                    if (x != a && x != b && V.DistToAxis(x.O, on.O, on.A) < r + 0.125 * In) { why = "hits " + x.Label; return -1; }
+                // Inside the plates (when the axis runs along an assembly axis, so the plates' boxes are tight).
+                int k = Array.FindIndex(on.A, c => Math.Abs(c) > 0.999);
+                if (k >= 0)
+                    foreach (var plate in a.Plates.Concat(b.Plates).Distinct())
+                        if (plate?.GetBox(false, false) is double[] box && box.Length >= 6)
+                            for (int u = 0; u < 3; u++)
+                            {
+                                if (u == k) continue;
+                                if (on.O[u] - r < box[u] - 0.0005 || on.O[u] + r > box[u + 3] + 0.0005) { why = "past a plate edge"; return -1; }
+                            }
+                // Screws: motor screws' heads are inside the gearbox (lift the gears over them); others carry spacers.
+                foreach (var h in holes)
+                {
+                    var size = ScrewSize.ForHole(h.DiaIn);
+                    if (size == null || Math.Abs(V.Dot(h.A, on.A)) < 0.9995) continue;
+                    double dist = V.DistToAxis(h.O, on.O, on.A);
+                    bool motorScrew = motors.Any(m => m.Ring != null && m.Ring.Contains(h));
+                    if (motorScrew)
+                    {
+                        if (dist < r + size.HeadD * In / 2 + 0.03 * In) gap = Math.Max(gap, (size.HeadH + 1 / 32.0) * In);
+                    }
+                    else if (a.Plates.Contains(h.Comp) || b.Plates.Contains(h.Comp))
+                    {
+                        if (dist < r + size.SpacerOD * In / 2 + 0.03 * In) { why = "hits a spacer"; return -1; }
+                    }
+                }
+            }
+            return gap;
+        }
+
+        private static void PlanPairs(ISldWorks app, IModelDoc2 doc, List<Job> jobs, List<LibraryItem> items, List<string> notes, List<Round> holes)
         {
             var motors = jobs.OfType<MotorJob>().ToList();
             var shafts = jobs.OfType<ShaftJob>().ToList();
@@ -234,32 +288,55 @@ namespace BtrLibrary
                     if (b.Center != null || a.Center == null && MotorDist(b) < MotorDist(a)) { var t = a; a = b; b = t; }
                     var ax = a; var bx = b;
                     var gears = Gears.Pairs(Fam(a.Bore), Fam(b.Bore), d);
-                    if (gears.Count > 0)
+                    var fits = new List<Tuple<GearItem, GearItem, double, double>>();   // gear A, gear B, ratio, gap off the plate (m)
+                    int hit = 0;
+                    foreach (var p in gears)
+                    {
+                        double ra = Gears.OuterR(p.Item1), rb = Gears.OuterR(p.Item2);
+                        var gap = Room(a, ra, b, rb, axes, motors, holes, out string why);
+                        if (gap < 0) { hit++; continue; }
+                        fits.Add(Tuple.Create(p.Item1, p.Item2, (double)p.Item2.Teeth / p.Item1.Teeth, gap));
+                    }
+                    if (hit > 0) notes.Add($"{hit} gear pair(s) for {a.Label}–{b.Label} left out: they'd hit a plate edge, shaft, motor or spacer.");
+                    if (fits.Count > 0)
                     {
                         var gj = new PairJob { A = a, B = b, Text = $"Gears, {a.Label} to {b.Label} ({d:0.###}\" apart)" };
-                        foreach (var p in gears)
+                        foreach (var p in fits.OrderBy(f => f.Item3))
                         {
-                            gj.Choices.Add($"{p.Item1.Teeth}T on {a.Label}  +  {p.Item2.Teeth}T on {b.Label}   ({(double)p.Item2.Teeth / p.Item1.Teeth:0.##}:1)");
-                            gj.Builders.Add(added => Gears.Build(app, doc, p.Item1, ax, p.Item2, bx, added));
+                            var g1 = p.Item1; var g2 = p.Item2; double gap = p.Item4;
+                            gj.Choices.Add($"{p.Item3:0.00}:1   {g1.Teeth}T on {a.Label} + {g2.Teeth}T on {b.Label}" +
+                                           (gap > 0 ? $"   ({gap / In:0.00}\" off the plate, clears the motor screws)" : ""));
+                            gj.Ratios.Add(p.Item3);
+                            gj.Builders.Add(added => Gears.Build(app, doc, g1, ax, g2, bx, added, gap));
                         }
+                        gj.Choice = gj.Choices.Count - 1;      // biggest reduction, until a target ratio says otherwise
                         jobs.Add(gj);
                     }
+                    gears = fits.Select(f => Tuple.Create(f.Item1, f.Item2)).ToList();
 
-                    var belts = Belts.Options(pulleys, a.Bore, b.Bore, d);
+                    // Pulleys: pitch radius plus ~0.1" for the flange; same room checks as gears.
+                    int beltHit = 0;
+                    var belts = Belts.Options(pulleys, a.Bore, b.Bore, d)
+                        .Where(o => { bool ok = Room(a, o.A.PitchRadiusM + 0.1 * In, b, o.B.PitchRadiusM + 0.1 * In, axes, motors, holes, out _) >= 0;
+                                      if (!ok) beltHit++; return ok; }).ToList();
+                    if (beltHit > 0) notes.Add($"{beltHit} pulley pair(s) for {a.Label}–{b.Label} left out: they'd hit a plate edge, shaft, motor or spacer.");
                     if (belts.Count > 0)
                     {
                         // Where gears also fit, gears are ticked and the belt isn't.
                         var bj = new PairJob { A = a, B = b, IsBelt = true, On = gears.Count == 0, Text = $"Belt, {a.Label} to {b.Label} ({d:0.###}\" apart)" };
-                        foreach (var o in belts)
+                        foreach (var o in belts.OrderBy(o => (double)o.B.Teeth / o.A.Teeth))
                         {
-                            bj.Choices.Add(o.Text(a.Label, b.Label));
+                            double r = (double)o.B.Teeth / o.A.Teeth;
+                            bj.Choices.Add($"{r:0.00}:1   " + o.Text(a.Label, b.Label));
+                            bj.Ratios.Add(r);
                             bj.Builders.Add(added => Belts.Build(app, doc, o, ax, bx, added));
                         }
+                        bj.Choice = bj.Choices.Count - 1;
                         jobs.Add(bj);
                     }
                 }
             if (jobs.OfType<PairJob>().Any())
-                notes.Add("Gears and belts: pick the one you want under each line. They go on in one plane and still slide along the shafts together; slide them into place (and turn gears to mesh).");
+                notes.Add("Gears and belts: type a target ratio or tick one option per line. On a motor they're spaced off the plate; between two shafts they stay together but can still slide. Teeth aren't phased: turn a gear to mesh.");
         }
 
         private static LibraryItem BearingFor(List<LibraryItem> items, double holeIn)
@@ -304,7 +381,7 @@ namespace BtrLibrary
         {
             var added = new List<IComponent2>();
             var problems = new List<string>();
-            int done = 0;
+            int done = 0, flipped = 0;
             using (Inserter.Undo(doc, "BTR Auto-assemble"))
             {
                 foreach (var j in jobs.OfType<MotorJob>())
@@ -312,14 +389,37 @@ namespace BtrLibrary
                     {
                         var c = Inserter.AddComponents(app, doc, j.Item, "", 1)[0]; added.Add(c);
                         j.Axis.Placed = true;
-                        return Motors.Mate(app, doc, c, j.Mount);
+                        var err = Motors.Mate(app, doc, c, j.Mount, out j.CanR);
+                        MateLog.Write($"motor body: {j.CanR * 2 / In:0.00}\" across");
+                        return err;
                     });
 
                 foreach (var j in jobs.OfType<BearingJob>())
                     Try(() =>
                     {
                         var c = Inserter.AddComponents(app, doc, j.Item, "", 1)[0]; added.Add(c); j.Placed = c;
-                        return Mater.IntoHole(doc, Geo.Collect(app, c), j.Hole, j.Face);
+                        var g = Geo.Collect(app, c);
+                        var side = j.Face;
+                        // A motor on the same face would sit on the flange: put the flange inside the plate instead,
+                        // and make the gears on that shaft clear it.
+                        var flange = g.Rounds.Where(r => !r.Concave).OrderByDescending(r => r.R).FirstOrDefault();
+                        var clash = jobs.OfType<MotorJob>().FirstOrDefault(m => m.On && m.CanR > 0 && m.Mount.Center.Comp == j.Hole.Comp
+                                        && V.Dot(m.Mount.Face.N, j.Face.N) > 0.99 && flange != null
+                                        && m.Mount.Center.AxisDistance(j.Hole.O) < m.CanR + flange.R + 0.02 * In);
+                        if (clash != null)
+                        {
+                            var inner = j.Hole.Ends.FirstOrDefault(e => V.Dot(e.N, j.Face.N) < -0.99);
+                            if (inner != null)
+                            {
+                                side = inner;
+                                double t = flange.Ends.Count >= 2 ? Math.Abs(V.Dot(V.Sub(flange.Ends[1].P, flange.Ends[0].P), flange.A)) : 0.1 * In;
+                                foreach (var s in jobs.OfType<ShaftJob>().Where(s => s.A == j || s.B == j))
+                                    s.Axis.FlangeClear = Math.Max(s.Axis.FlangeClear, t + 1 / 32.0 * In);
+                                MateLog.Write($"bearing: flange would hit the {clash.Item.Name}, so it goes inside the plate ({t / In:0.000}\" flange)");
+                                flipped++;
+                            }
+                        }
+                        return Mater.IntoHole(doc, g, j.Hole, side);
                     });
 
                 foreach (var j in jobs.OfType<ShaftJob>())
@@ -364,8 +464,9 @@ namespace BtrLibrary
 
             MateLog.Write($"auto-assemble: {done}/{jobs.Count} done, {added.Count} part(s) added" +
                           (problems.Count == 0 ? "" : "; problems: " + string.Join(" | ", problems)));
+            string flipNote = flipped > 0 ? $" {flipped} bearing(s) went flange-in to clear the motor." : "";
             return problems.Count == 0
-                ? $"Auto-assembled {done} item(s), all mated. Ctrl+Z undoes it."
+                ? $"Auto-assembled {done} item(s), all mated.{flipNote} Ctrl+Z undoes it."
                 : $"Auto-assembled {done}/{jobs.Count}; {problems.Count} need a look ({problems[0]}). Details: ⋯ › Show mate log.";
         }
 
@@ -374,6 +475,8 @@ namespace BtrLibrary
         private sealed class PlanCard : Form
         {
             private readonly TreeView _tree = new TreeView();
+            private readonly List<Tuple<PairJob, TreeNode>> _pairs = new List<Tuple<PairJob, TreeNode>>();
+            private readonly TextBox _target = new TextBox();
 
             public PlanCard(List<Job> jobs, List<string> notes)
             {
@@ -413,6 +516,7 @@ namespace BtrLibrary
                     foreach (var j in list)
                     {
                         var jn = gn.Nodes.Add(j.Text); jn.Tag = j; jn.Checked = j.On;
+                        _pairs.Add(Tuple.Create(j, jn));
                         for (int i = 0; i < j.Choices.Count; i++)
                         {
                             var on = jn.Nodes.Add(j.Choices[i]);
@@ -441,6 +545,16 @@ namespace BtrLibrary
                     foreach (TreeNode c in e.Node.Nodes) if (!(c.Tag is int)) c.Checked = e.Node.Checked;
                 };
 
+                // Target ratio: picks the closest option on every gear/belt line. Remembered for next time.
+                var ratioBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = (int)(34 * s), Padding = new Padding((int)(8 * s), 0, 0, 0), Visible = _pairs.Count > 0 };
+                var rl = new Label { Text = "Target ratio", AutoSize = true, Margin = new Padding(0, (int)(7 * s), (int)(6 * s), 0), ForeColor = p.Ink2 };
+                _target.Width = (int)(60 * s); _target.Text = Settings.TargetRatio;
+                _target.BackColor = p.Field; _target.ForeColor = p.Ink; _target.BorderStyle = BorderStyle.FixedSingle;
+                var rl2 = new Label { Text = ":1   (blank = biggest reduction)", AutoSize = true, Margin = new Padding((int)(2 * s), (int)(7 * s), 0, 0), ForeColor = p.Ink2 };
+                ratioBar.Controls.Add(rl); ratioBar.Controls.Add(_target); ratioBar.Controls.Add(rl2);
+                _target.TextChanged += (o, e) => PickRatios();
+                PickRatios();
+
                 var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = (int)(46 * s), Padding = new Padding((int)(8 * s)) };
                 var build = new BtrButton("Build", BtnKind.Primary) { UiScale = s };
                 var cancel = new BtrButton("Cancel") { UiScale = s };
@@ -450,6 +564,7 @@ namespace BtrLibrary
                 bar.Controls.Add(build); bar.Controls.Add(cancel);
 
                 Controls.Add(_tree);
+                Controls.Add(ratioBar);
                 Controls.Add(title);
                 Controls.Add(bar);
                 KeyDown += (o, e) =>
@@ -460,8 +575,30 @@ namespace BtrLibrary
                 Shown += (o, e) => _tree.ExpandAll();
             }
 
+            private void PickRatios()
+            {
+                var txt = (_target.Text ?? "").Trim().Replace(":1", "").Trim();
+                bool has = double.TryParse(txt, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double want) && want > 0;
+                foreach (var pr in _pairs)
+                {
+                    var j = pr.Item1; if (j.Ratios.Count == 0) continue;
+                    int pick = j.Ratios.Count - 1;
+                    if (has)
+                    {
+                        double best = double.MaxValue;
+                        for (int i = 0; i < j.Ratios.Count; i++)
+                        {
+                            double d = Math.Abs(Math.Log(j.Ratios[i] / want));
+                            if (d < best) { best = d; pick = i; }
+                        }
+                    }
+                    foreach (TreeNode o in pr.Item2.Nodes) if (o.Tag is int k) o.Checked = k == pick;
+                }
+            }
+
             private void Apply()
             {
+                Settings.TargetRatio = (_target.Text ?? "").Trim();
                 foreach (TreeNode g in _tree.Nodes)
                     foreach (TreeNode c in g.Nodes)
                     {

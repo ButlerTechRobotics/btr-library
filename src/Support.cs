@@ -56,6 +56,13 @@ namespace BtrLibrary
             set => Set("AutoSync", value ? "1" : "0");
         }
 
+        /// <summary>Last target ratio typed on the auto-assemble card ("" = none).</summary>
+        public static string TargetRatio
+        {
+            get => Get("TargetRatio") ?? "";
+            set => Set("TargetRatio", value ?? "");
+        }
+
         /// <summary>A = part search, Shift+A = auto-assemble, in an assembly's graphics area.</summary>
         public static bool Hotkeys
         {
