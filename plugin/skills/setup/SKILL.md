@@ -1,6 +1,6 @@
 ---
 name: setup
-description: One-time setup for BTR Cortex in a robot folder. Checks the SOLIDWORKS bridge connection, the BTR parts library and templates, and creates btr-cortex.json. Use when the user starts using BTR Cortex, or when another btr-cortex skill can't find btr-cortex.json or the btr-solidworks tools.
+description: One-time setup for BTR Cortex in a robot folder. Creates btr-cortex.json, checks Python for the Blockout concept checker, and (for detail work) the SOLIDWORKS bridge, the BTR parts library and templates. Use when the user starts using BTR Cortex, or when another btr-cortex skill can't find btr-cortex.json or the btr-solidworks tools.
 argument-hint: "[team number]"
 ---
 
@@ -15,11 +15,21 @@ Read `${CLAUDE_PLUGIN_ROOT}/reference/work-folder.md` first.
 
 - If `btr-cortex.json` exists, read it and say what's in it.
 - If not, create it in the current folder. Team: `$ARGUMENTS` if it's a number, otherwise ask (144 or 325 for Butler
-  Tech). `game`: leave `""` (kickoff fills it). `cad_folder`: ask where the team keeps SOLIDWORKS files; default `"CAD"`.
+  Tech). `game`: leave `""` (kickoff fills it). `cad_folder`: where the team keeps SOLIDWORKS files (used from detail on); default `"CAD"`, don't hold
+  setup up on it.
 - If this is a git repo, suggest committing `btr-cortex.json` and the `games/` folder. SOLIDWORKS files are big
   binaries; follow whatever the team already does for `cad_folder` (often a shared drive, not git).
 
-## 2. The SOLIDWORKS bridge
+## 2. Concepts: Python
+
+Kickoff, brief, concept and compare need no CAD: concepts are BTR Blockout layouts
+(https://butlertechrobotics.github.io/btr-blockout/), measured by `${CLAUDE_PLUGIN_ROOT}/scripts/blockout_check.py`.
+Run `python --version` (or `py --version`); it needs Python 3.8+, standard library only. If neither works, tell the
+user to install Python from python.org or the Microsoft Store.
+
+## 3. The SOLIDWORKS bridge (only for detail and checklist)
+
+Skip this section if the team is only at the concept stage, and say so in the report.
 
 Call `solidworks_status` (MCP server `btr-solidworks`).
 
@@ -37,18 +47,19 @@ Call `solidworks_status` (MCP server `btr-solidworks`).
 
 From the status, check and report:
 - The library has parts. If it says 0, the user should click **Sync** in the BTR pane.
-- `run_csharp` is allowed. The concept skill needs it to draw blocks. If it's off, explain that it lets Claude run
-  code inside SOLIDWORKS and that they can turn it on under **⋯ › Claude bridge › Allow Claude to run code** while
-  they work with Claude. Don't push. Everything except concept geometry works without it.
+- `run_csharp` is allowed. Detail uses it for anything the other tools can't do. If it's off, explain that it lets
+  Claude run code inside SOLIDWORKS and that they can turn it on under **⋯ › Claude bridge › Allow Claude to run
+  code** while they work with Claude. Don't push. Detail works without it, with more steps left to the student.
 
-## 3. Templates
+## 4. Templates
 
 Call `new_document` only if the user agrees (it opens a new window). A failure saying there's no default template
 means: **Tools › Options › System Options › Default Templates**, set Part and Assembly. Otherwise skip this and
-let concept find out.
+let detail find out.
 
 ## Report
 
-A short list, each line ✓ or ✗ with the fix: work folder, bridge, library, run_csharp, team number, CAD folder.
+A short list, each line ✓ or ✗ with the fix: work folder, team number, Python, then (if checked) bridge, library,
+run_csharp, CAD folder.
 
 Next: `/btr-cortex:kickoff <game>` to read the game, or `/btr-cortex:brief` if `games/<game>/game.md` already exists.

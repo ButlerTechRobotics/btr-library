@@ -201,32 +201,35 @@ page through Claude in Chrome. A desktop app can't be driven that way, so the ad
   47116, token `test-token`. Use it to test the protocol with Invoke-WebRequest. Verified 2026-12-14: initialize,
   202 for notifications, tools/list, batch, parse error, unknown method, 401/403/405, search/gears/belts, and
   run_csharp return/log/compile-error/exception.
-- Next for Cortex: a Claude plugin (skills like concept/compare/detail) on top of these tools; concept geometry
-  (plates, tube, master sketch) as real tools instead of run_csharp; poses as configurations; plate DXF export.
-  Check BTR Blockout first, since it may already cover the rough-geometry part.
+- Concepts live in BTR Blockout now (see the Cortex section); the bridge serves detail work.
 
-## BTR Cortex plugin (added 2026-12-14; /concept run end to end in SOLIDWORKS 2026-12-15)
+## BTR Cortex plugin (added 2026-12-14; concepts moved to BTR Blockout 2026-12-15)
 
-2026-12-15: installed on the dev PC through `~/.claude/settings.json` (`extraKnownMarketplaces.btr` = directory source
-pointing at this repo, `enabledPlugins["btr-cortex@btr"]`; no `claude` CLI here). /concept was then followed step by
-step on a TEST game (made-up rules) and an elevator-arm brief in a scratch work folder: 4 blocks, frame fixed, three
-poses measured, saved in stow, concept file with numbers block written. Measured poses matched the hand numbers to
-0.01". Concepts now get real mates (pattern 3: fixed structure, sliders with a limit distance, hinges through
-pivot holes with a limit angle), and poses are set through the limit mates' D1 values (3b): once mated, setting
-Transform2 is undone by the rebuild. The slider's limit distance solved below the frame until flip = true. Not yet run: setup, kickoff, brief, compare,
-detail, checklist, calc as real slash commands.
+**Split of jobs (decided 2026-12-15):** concepts are BTR Blockout layouts, not SOLIDWORKS. Blockout
+(ButlerTechRobotics/btr-blockout, one `index.html` on GitHub Pages) exists so the team doesn't spend 3D CAD time on
+rough ideas. BTR Library is for physical CAD of the robot's parts: gearboxes, Lighten, belts and chain, bolt
+placement and the like.
 
 `plugin/` is a Claude Code plugin (`btr-cortex`), listed by the repo-root `.claude-plugin/marketplace.json` (marketplace
 `btr`, so `/plugin install btr-cortex@btr`). Skills: setup, kickoff, brief, concept, compare, detail, checklist, calc.
 They hand off through Markdown files in the team's work folder (`plugin/reference/work-folder.md`: `btr-cortex.json`,
-`games/<game>/game.md`, `ideas.md`, `briefs/`, `concepts/` with a fenced `numbers` block that compare reads,
-`decisions.md`, `mechanisms/`). Our own skills, modelled on Cortex's flow, not copied from it.
-- SOLIDWORKS work goes through the bridge tools. Concept geometry uses `run_csharp` with the snippets in
-  `plugin/reference/solidworks-patterns.md` (block part in a visible new window, AddComponent5, pose by setting
-  Transform2, measure with GetBox). All four ran in SOLIDWORKS on 2026-12-15; the pose matrix is right (arm tip landed
-  exactly where calculated). Robot axes: +X forward, +Y up, +Z left, origin = frame centre on the floor.
-- Next: bridge tools `add_block` / `set_pose` / `measure` to replace the snippets once proven; a SessionStart hook if
-  useful; motor numbers in `plugin/reference/motors.md` need checking against vendor sheets.
+`games/<game>/game.md`, `ideas.md`, `briefs/`, `concepts/<name>.md` with a fenced `numbers` block that compare reads,
+`concepts/<name>.blockout.json`, `decisions.md`, `mechanisms/`). Our own skills, modelled on Cortex's flow, not copied.
+- /concept writes the Blockout layout (format: `plugin/reference/blockout-format.md`, read from Blockout's code) and
+  measures it with `plugin/scripts/blockout_check.py`, a Python port of Blockout's worldM / elevBodies / shapes /
+  computeChecks. Extension is from the FRAME edge (as Blockout does). Verified 2026-12-15: the test elevator-arm layout
+  opened in Blockout (localStorage `blockout.doc` = `{doc, libId}` and reload; Blockout's script is a module, so its
+  functions aren't reachable from page JS) and its chips matched the checker in all poses (49.5 / 39.6 / 69.6 in tall,
+  0 / 9.5 / 11.3 in extension). Blockout has no start-height chip; the checker flags it.
+- Installed on the dev PC through `~/.claude/settings.json` (`extraKnownMarketplaces.btr` = directory source pointing
+  at this repo, `enabledPlugins["btr-cortex@btr"]`; no `claude` CLI here). Not yet run as real slash commands: setup,
+  kickoff, brief, concept (Blockout version), compare, detail, checklist, calc.
+- SOLIDWORKS work (detail, checklist) goes through the bridge tools. `plugin/reference/solidworks-patterns.md` keeps
+  the run_csharp snippets that ran in SOLIDWORKS 2026-12-15 (block parts, pivot holes, slider/hinge mates with limit
+  mates, posing through the limit mates' D1 values because Transform2 is undone by the rebuild once mated, measure).
+  Robot axes there: +X forward, +Y up, +Z left, origin = frame centre on the floor (same as Blockout's x/y, lat = Z).
+- Next: run the skills as slash commands; a "layout → SOLIDWORKS skeleton" step for detail if the team wants it;
+  motor numbers in `plugin/reference/motors.md` need checking against vendor sheets.
 
 ## McMaster hardware (added 2026-12-15, verified in SOLIDWORKS)
 

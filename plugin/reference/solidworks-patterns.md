@@ -1,6 +1,7 @@
 # SOLIDWORKS patterns for run_csharp
 
-Concept geometry is built with the bridge's `run_csharp` tool until the bridge gets dedicated geometry tools. Each
+For SOLIDWORKS work through the bridge's `run_csharp` tool (detail, checklist, or a SOLIDWORKS block model when the
+team asks for one). Concepts themselves are BTR Blockout layouts now (`blockout-format.md`), not SOLIDWORKS. Each
 pattern below is one complete `code` value: change the lines marked "edit", leave the rest.
 
 **Status: all of these ran in SOLIDWORKS 2026 SP5.2 on 2026-12-15** (elevator-arm test concept: blocks, pivot holes, mates, poses by mate values, measure). If one
