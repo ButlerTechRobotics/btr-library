@@ -217,11 +217,18 @@ namespace BtrLibrary
                                          Dictionary<string, string> props)
         {
             bool exists = File.Exists(path);
-            if (exists && app.GetConfigurationNames(path) is object names
-                && ((names as string[]) ?? (names as object[])?.Cast<string>().ToArray() ?? new string[0]).Contains(cfg))
+            // Loaded (an assembly uses it, opened read-only): ask the loaded copy. Asking about the file on disk while
+            // it's loaded and changed (another configuration shown) missed the configuration, so a bolt run re-added it,
+            // failed to save the read-only part and skipped the bolt (2026-12-15).
+            if (exists && app.GetOpenDocumentByName(path) is IModelDoc2 loaded && loaded.GetConfigurationByName(cfg) != null)
+                return;
+            object names = exists ? app.GetConfigurationNames(path) : null;
+            var list = (names as string[]) ?? (names as object[])?.Cast<string>().ToArray() ?? new string[0];
+            if (exists && list.Contains(cfg))
                 return;
 
-            MateLog.Write("step: hardware: " + System.IO.Path.GetFileName(path) + " [" + cfg + "] exists=" + exists);
+            MateLog.Write("step: hardware: " + System.IO.Path.GetFileName(path) + " [" + cfg + "] exists=" + exists +
+                          " loaded=" + (app.GetOpenDocumentByName(path) != null) + " names on disk: " + string.Join(" | ", list));
             string active = (app.ActiveDoc as IModelDoc2)?.GetTitle();
             IModelDoc2 doc;
             bool wasOpen = false;
@@ -239,6 +246,8 @@ namespace BtrLibrary
                 // that is already open threw RPC_E_SERVERFAULT and hung SOLIDWORKS (2026-12-15).
                 doc = open;
                 wasOpen = true;
+                // Inserting opens hardware read-only; a new length has to be saved into it.
+                try { if (doc.IsOpenedReadOnly()) doc.SetReadOnlyState(false); } catch { }
             }
             else
             {

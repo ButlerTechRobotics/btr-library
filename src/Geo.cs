@@ -187,6 +187,17 @@ namespace BtrLibrary
             var model = comp.GetModelDoc2();
             if (model is IPartDoc part)
             {
+                // The part's faces only map onto the component (GetCorresponding) in the configuration the component uses.
+                // With the part active in another one, every face came back unmapped and the mates failed (two McMaster
+                // screws of other lengths sat at the origin, 2026-12-15). So show the component's configuration first.
+                try
+                {
+                    string want = comp.ReferencedConfiguration;
+                    if (!string.IsNullOrEmpty(want) && ((IModelDoc2)model).GetActiveConfiguration() is IConfiguration act
+                        && !string.Equals(act.Name, want, StringComparison.Ordinal))
+                        ((IModelDoc2)model).ShowConfiguration2(want);
+                }
+                catch { }
                 var space = new Space(app, comp.Transform2);
                 Func<IFace2, object> ctx = f => comp.GetCorresponding(f) ?? f;
                 foreach (var bo in Arr(part.GetBodies2((int)swBodyType_e.swSolidBody, true)))

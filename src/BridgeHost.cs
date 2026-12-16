@@ -71,11 +71,17 @@ namespace BtrLibrary
             if (pane == null || pane.IsDisposed || !pane.IsHandleCreated)
                 throw new InvalidOperationException("The BTR pane isn't loaded in SOLIDWORKS.");
             if (!pane.InvokeRequired) return f();
-            var ar = pane.BeginInvoke(f);
+            // Catch on the UI thread: an exception escaping a BeginInvoke delegate is ALSO raised on the UI thread, where
+            // WinForms shows its "Unhandled exception" dialog inside SOLIDWORKS (2026-12-15, a failing run_csharp).
+            Exception failed = null;
+            Func<object> safe = () => { try { return f(); } catch (Exception ex) { failed = ex; return null; } };
+            var ar = pane.BeginInvoke(safe);
             if (!ar.AsyncWaitHandle.WaitOne(UiTimeout))
                 throw new TimeoutException("SOLIDWORKS is busy (a dialog may be open, or it's rebuilding). " +
                     "The command will still run once it's free; check with solidworks_status before retrying.");
-            return pane.EndInvoke(ar);
+            var result = pane.EndInvoke(ar);
+            if (failed != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failed).Throw();
+            return result;
         }
 
         private static void Status(string text)

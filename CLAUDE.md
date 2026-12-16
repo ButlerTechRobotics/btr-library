@@ -143,7 +143,7 @@ against the real API, so expect to debug these first:
   sketch is open. Toggle: Settings.Hotkeys (⋯ menu).
 - Auto-assembler skips components whose path is in the library folder; "outer" face = the hole end facing away
   from the centroid of all holes. Shafts are flush with both plates' outer faces. Not done (FRCShaper has them):
-  sprockets/chain, folders, previews, motor flip, bolt length editing, standoffs, tapped holes.
+  sprockets/chain, folders, previews, motor flip, bolt length editing, standoffs (tapped holes: see Bolt placement).
 - **Gears** (Gears.cs): pairs where CdTeeth1 + CdTeeth2 = 40·C ± 0.15 (CdTeeth = "Nt Center Distance" from the
   description, else N). Families prefer Aluminum, then plain over pocketed/MotionX, wide over thin. Auto-assembler
   pairs every two parallel motor/shaft axes 0.4–8" apart (never motor-motor); driving side = motor, else the shaft
@@ -245,6 +245,22 @@ They hand off through Markdown files in the team's work folder (`plugin/referenc
 Fasteners picks the shortest stock screw that reaches through the nut and the nearest stock spacer. #4-40 falls back to
 the generic generated hardware. Verified 2026-12-15: Shift+A on the test gearbox built 9/9 items, 18 parts, 4 bolts.
 mates.log has `step:` lines before each risky call in the auto-assembler build; when SW crashes, the last line names the call.
+
+## Bolt placement (added 2026-12-15, verified in SOLIDWORKS 2026-12-16)
+
+A popup with one selection (Bolting.cs): a flat face → "Bolt the holes in this face", a screw-size hole → "Bolt this hole".
+- Bolting.Holes: concave rounds of every non-library part. Holes already filled by library parts (AutoAssembler.Fills) are left out.
+- PlanStack walks the coaxial holes behind the head hole, past same-size clearance holes (plate → box tube → plate), and stops at a tapped hole.
+- Fasteners.PlanTapped handles a tapped hole: blind or through, at least 1.5×major of thread when there's room, no nut.
+- A gap spacer is added only between two different parts.
+- The card is a tick tree grouped by hardware. Build is one undo ("BTR Bolts").
+- Verified on scratchpad Bolt Test: 2× through box tube with locknut, one with a 1/2" gap spacer, one 5/8" into a blind tapped hole, all mated.
+
+Rules learned building it:
+- **AddComponent5 ignores ConfigName when the part is already loaded.** Inserter.AddFile sets `ReferencedConfiguration` afterwards and rebuilds once.
+- **IComponent2.GetCorresponding(face) returns null when the part's active configuration differs from the component's.** Geo.Collect shows the component's configuration first (0/5 → 5/5 faces mapped).
+- **Hardware.EnsureConfig asks the loaded copy first** (`GetConfigurationByName`). Asking the file on disk while the part was loaded and changed missed existing configurations, so a run tried to re-add them, couldn't save the read-only part and dropped those bolts. A loaded read-only copy is made writable before a genuinely new length is saved.
+- **BridgeHost.OnUi catches exceptions on the UI thread** and rethrows them on the bridge thread. Otherwise a run_csharp exception showed WinForms' unhandled-exception dialog inside SOLIDWORKS.
 
 ## BTR Lighten (added 2026-12-15, verified in SOLIDWORKS on a Test Gearbox plate)
 
