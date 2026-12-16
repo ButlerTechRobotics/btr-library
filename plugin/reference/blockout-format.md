@@ -75,8 +75,11 @@ Blockout's own field library; don't write them by hand. Use `target`/`refline` f
 
 - **Perimeter**: 2·(length + width) of the frame.
 - **Extension**: the furthest point of any counted part past the frame edge, front or back (side view), left or
-  right (from `lat` ± `wid`/2). From the **frame**, not the bumpers. If game.md measures from the bumpers, subtract
-  the bumper thickness yourself and say so.
+  right (from `lat` ± `wid`/2). From the **frame**, not the bumpers. If game.md measures from the bumpers, set
+  `rules.extension` to the limit + the bumper thickness so the chip turns red at the right place, and subtract the
+  bumper thickness from the measured numbers when you report them.
+- A box-shaped game piece reaches further than its centre when the arm is tilted: 3.5·(cos θ + sin θ) for a 7 in
+  cube. Model it as a `box` on the arm, centred on the tip, so the checker counts its corners.
 - **Height**: the highest point of any counted part, at least the bumper and frame tops.
 - Chips are green, amber within 1 in of a limit, red over it. `startHeight` is drawn as a dashed line but has no chip:
   compare the stow pose's height with it yourself (the checker flags the saved layout and any pose named stow or start).

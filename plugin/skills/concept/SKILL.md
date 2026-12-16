@@ -36,7 +36,9 @@ Work out by hand, showing the arithmetic briefly in the report:
 
 Write `games/<game>/concepts/<name>.blockout.json` (format in blockout-format.md):
 - `robot` from the brief's frame and drivetrain. `rules` `season: "custom"` with game.md's perimeter, extension,
-  max height and starting height (inches; extension from the frame).
+  max height and starting height. Blockout measures extension from the **frame**: if game.md measures it from the
+  bumpers, put the limit + the bumper thickness in `extension` (18 past the bumpers with 3.25 bumpers → 21.25) and say
+  so in the report. Report extension past whatever the rule measures from.
 - One item per mechanism, attached the way the real one is (arm on the elevator, claw and game piece on the arm):
   elevators with their stages, overlap and lift; arms with their length, pivot and angle limits (`sweep: true`);
   intakes as boxes or arms; the motors as `motor` items where they'll roughly sit. Put the game piece where the robot
@@ -55,7 +57,9 @@ python "${CLAUDE_PLUGIN_ROOT}/scripts/blockout_check.py" games/<game>/concepts/<
 
 Compare every pose with your hand numbers. If they differ by more than about 0.5 in, find out why (a pivot in the
 wrong frame, an angle sign, a child on the wrong parent, a limit clamping a pose) and fix whichever is wrong. Fix any
-part over a limit, or keep it and mark the rule FAIL. The checker's numbers are the ones Blockout will show.
+part over a limit, or keep it and mark the rule FAIL. If the stow pose breaks the starting height, find the nearest
+fix with the checker (another start angle, no game piece, a lower pivot), add it as a pose named `Start (fix, ...)`,
+and report both; don't change the brief's poses yourself. The checker's numbers are the ones Blockout will show.
 
 ## 4. Write games/<game>/concepts/<name>.md
 
