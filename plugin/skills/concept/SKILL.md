@@ -1,6 +1,6 @@
 ---
 name: concept
-description: Build a rough "blocks and sticks" robot concept in SOLIDWORKS from a brief, show its poses, and work out reach, stow height, extension, speed, weight and cycle time against the game's rules. Use after a brief has its questions answered, when the team wants to see and measure an idea.
+description: Build a rough robot concept from a brief as a BTR Blockout layout (side view, poses, rule limits) and work out reach, stow height, extension, speed, weight and cycle time against the game's rules. No CAD. Use after a brief has its questions answered, when the team wants to see and measure an idea.
 argument-hint: "<name>"
 ---
 
@@ -8,63 +8,69 @@ argument-hint: "<name>"
 
 Argument: `$ARGUMENTS` = the brief's name.
 
-The point is **numbers the team can compare**, not a buildable robot. Blocks for the frame, tube, stages and
-arms; no holes, no fasteners. Work the numbers out first, then build the blocks and measure to check them.
+The point is **numbers the team can compare**, fast, without CAD. A concept is a **BTR Blockout layout** (frame,
+elevators, arms, intake, game piece, the targets, with named poses) that students open in Blockout and play with,
+plus a Markdown report with the numbers. SOLIDWORKS comes later, in `/btr-cortex:detail`, after the team picks.
 
 Read first:
 - `btr-cortex.json`, `games/<game>/game.md`, `games/<game>/briefs/<name>.md`. If the brief still has open questions,
   stop and ask for answers (or "take the defaults").
 - `${CLAUDE_PLUGIN_ROOT}/reference/work-folder.md` (the numbers block format and units)
-- `${CLAUDE_PLUGIN_ROOT}/reference/solidworks-patterns.md` (the code you'll run)
+- `${CLAUDE_PLUGIN_ROOT}/reference/blockout-format.md` (the layout file, coordinates, item types, how rules are checked)
 - `${CLAUDE_PLUGIN_ROOT}/reference/motors.md`, and the calc skill's formulas for speeds and ratios.
 
 ## 1. Numbers first
 
-Work out, showing the arithmetic briefly in the concept file:
+Work out by hand, showing the arithmetic briefly in the report:
 - **Each pose**: pivot and slide positions → the end effector's height above the carpet and distance past the frame
   edge. Compare with the target heights and the extension limit in game.md.
-- **Stow**: the highest point of the robot with everything stowed. Compare with the max height and any obstacle
-  clearance.
+- **Stow**: the highest point of the robot with everything stowed, game piece included. Compare with the starting
+  height, the max height and any obstacle clearance.
 - **Frame perimeter** (inside or outside bumpers, whichever the rule uses).
 - **Ratios and speeds** for each motorised joint (calc skill): drive free speed, elevator speed, arm swing time.
 - **Weight**: a rough estimate by mechanism, against the limit.
 - **Cycle time**: drive distance from game.md ÷ 80 % of drive free speed, plus each mechanism move, plus about 1 s
   to pick up and 0.5 s to score, unless the brief says otherwise.
 
-## 2. Build it in SOLIDWORKS
+## 2. Write the Blockout layout
 
-Check `solidworks_status`. `run_csharp` must be allowed; if it isn't, say the numbers are done and the blocks need
-it (BTR pane › ⋯ › Claude bridge › Allow Claude to run code), and stop after step 3.
+Write `games/<game>/concepts/<name>.blockout.json` (format in blockout-format.md):
+- `robot` from the brief's frame and drivetrain. `rules` `season: "custom"` with game.md's perimeter, extension,
+  max height and starting height (inches; extension from the frame).
+- One item per mechanism, attached the way the real one is (arm on the elevator, claw and game piece on the arm):
+  elevators with their stages, overlap and lift; arms with their length, pivot and angle limits (`sweep: true`);
+  intakes as boxes or arms; the motors as `motor` items where they'll roughly sit. Put the game piece where the robot
+  holds it (a `piece`, or a gray `box` for a box-shaped one) so it counts for height and extension.
+- A `target` at each scoring spot from game.md (nearest legal reach, mid-height of the opening), labelled with the
+  rule's range. A `refline` for any obstacle clearance the robot has to drive under.
+- One pose per brief pose (`Stow` first, then intake and each score). Save the layout **in the stow pose** (each
+  joint's `angle`/`ext` = its stow value), because that's how Blockout opens it.
+- Colours: structure `gray`, elevator `blue`, arm and intake `orange`, game piece `yellow`, targets `purple`.
 
-1. `new_document` with type `assembly`, then pattern 1 to save it as
-   `<cad_folder>/<game>/concepts/<name>/<name>.SLDASM`.
-2. Add blocks with pattern 2, one `run_csharp` call per block, in the robot coordinates the patterns file
-   defines. Blocks that pivot, or carry a pivot, get a pivot hole (2b). Suggested colours: frame charcoal
-   (0.1, 0.1, 0.1), bumpers 325 blue (0.04, 0.23, 0.75), mechanisms 144 orange (0.95, 0.42, 0.11), game piece
-   yellow. Typical blocks: frame (bumper-to-bumper footprint, about 6" tall), each elevator stage, each arm, the
-   intake, one game piece where the robot holds it.
-3. Fix the frame and the structural blocks. Mate the moving ones with pattern 3: sliders (with their travel as a
-   limit) and hinges (with their angle range as a limit). Measure the home pose to check nothing moved.
-4. For each pose, set the limit mates' values with pattern 3b, then measure with pattern 4 and the arm-tip point.
-   If the measurement disagrees with your hand numbers by more than about 1", find out why (a wrong pivot,
-   a block put in the wrong place, a mate solved on the wrong side) and fix whichever is wrong.
-5. Leave the assembly in the **stow** pose. Save it (`doc.Save3` in a short `run_csharp`, or ask the user to press Ctrl+S).
+## 3. Measure it
 
-If a pattern fails, read the error, fix the snippet, and carry on. Tell the user what you changed so the patterns
-file can be corrected.
+```
+python "${CLAUDE_PLUGIN_ROOT}/scripts/blockout_check.py" games/<game>/concepts/<name>.blockout.json
+```
 
-## 3. Write games/<game>/concepts/<name>.md
+Compare every pose with your hand numbers. If they differ by more than about 0.5 in, find out why (a pivot in the
+wrong frame, an angle sign, a child on the wrong parent, a limit clamping a pose) and fix whichever is wrong. Fix any
+part over a limit, or keep it and mark the rule FAIL. The checker's numbers are the ones Blockout will show.
 
-1. One-paragraph summary.
-2. The `numbers` block, exactly as work-folder.md shows.
+## 4. Write games/<game>/concepts/<name>.md
+
+1. One-paragraph summary, and the layout's file name with how to open it: **Blockout
+   (https://butlertechrobotics.github.io/btr-blockout/) › File › Open .json**, then click a pose under the canvas.
+2. The `numbers` block, exactly as work-folder.md shows, from the checker where it measures the value.
 3. **Rule checks**: PASS / FAIL / CHECK with rule numbers from game.md.
-4. **Poses**: a table: pose, what moved (angle, lift), end effector height and reach, extension past the frame.
+4. **Poses**: a table: pose, joint values (angle, lift), end effector point and height, extension past the frame,
+   robot height.
 5. **Arithmetic**: the working from step 1, short.
-6. **SOLIDWORKS**: the assembly path, the block list with their home centres and pivots, the mates and the names
-   of their driving values (`D1@LimitDistance1` …) so a later run can pose it again, and which numbers were
-   measured vs worked out by hand.
+6. **Layout**: the items (id, type, key sizes, parent, where it sits) so a later run can edit the layout.
 7. **Risks**: the two or three things most likely to make it not work.
 
-Report the numbers block and any FAIL to the user.
+Report the numbers block and any FAIL to the user, and tell them to open the layout in Blockout to see it move. If
+they change it in Blockout, they should save it with **File › Save .json** and put the downloaded file in place of the old one, then run
+`/btr-cortex:concept <name>` again to re-measure and update the report.
 
 Next: another `/btr-cortex:concept`, or `/btr-cortex:compare` once there are two or more.

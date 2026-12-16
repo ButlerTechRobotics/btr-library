@@ -1,6 +1,6 @@
 ---
 name: brief
-description: Turn a one-line robot idea into a brief with the numbers a concept needs (frame, mechanisms, target heights, poses) and the open questions. Stops for the team's answers before any CAD. Use when a student pitches a robot idea for the current FRC game.
+description: Turn a one-line robot idea into a brief with the numbers a concept needs (frame, mechanisms, target heights, poses) and the open questions. Stops for the team's answers before the concept layout. Use when a student pitches a robot idea for the current FRC game.
 argument-hint: "<name> \"<one-line pitch>\""
 ---
 

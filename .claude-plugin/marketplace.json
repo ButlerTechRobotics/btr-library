@@ -6,7 +6,7 @@
     {
       "name": "btr-cortex",
       "source": "./plugin",
-      "description": "FRC robot concepts in SOLIDWORKS: kickoff, briefs, rough concepts with reach and stow numbers, comparison, then detail with the BTR Library."
+      "description": "FRC robot concepts: kickoff, briefs, rough concepts as BTR Blockout layouts with reach and stow numbers, comparison, then detail in SOLIDWORKS with the BTR Library."
     }
   ]
 }

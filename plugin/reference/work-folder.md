@@ -9,10 +9,10 @@ btr-cortex.json                 team, current game, where SOLIDWORKS files go (m
 games/<game>/game.md            the rules that shape the robot (made by kickoff)
 games/<game>/ideas.md           numbered idea groups from kickoff
 games/<game>/briefs/<name>.md   one robot idea with its numbers and open questions (brief)
-games/<game>/concepts/<name>.md the rough robot: numbers block, poses, SOLIDWORKS file (concept)
+games/<game>/concepts/<name>.md the rough robot: numbers block, rule checks, poses (concept)
+games/<game>/concepts/<name>.blockout.json   the rough robot as a BTR Blockout layout with its poses (concept)
 games/<game>/decisions.md       what the team picked and why (compare)
 games/<game>/mechanisms/<mech>.md  detail notes and the checklist result for one mechanism (detail, checklist)
-<cad folder>/<game>/concepts/<name>/   SOLIDWORKS files for a concept (assembly + block parts)
 <cad folder>/<game>/<mech>/            SOLIDWORKS files for a detailed mechanism
 ```
 
@@ -55,5 +55,6 @@ Rule checks go below it as a list, each `PASS`, `FAIL` or `CHECK` with the rule'
 
 ## Units
 
-People and files: **inches**, pounds, seconds, degrees. The SOLIDWORKS API: **metres** and radians (1 in = 0.0254 m).
+People, files and Blockout layouts: **inches**, pounds, seconds, degrees. The SOLIDWORKS API: **metres** and radians
+(1 in = 0.0254 m).
 The bridge tools already report inches; convert only inside `run_csharp` code.

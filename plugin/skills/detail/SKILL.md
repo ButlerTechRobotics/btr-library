@@ -9,7 +9,8 @@ argument-hint: "<mechanism, e.g. arm>"
 Argument: `$ARGUMENTS` = the mechanism.
 
 Read `btr-cortex.json`, `games/<game>/decisions.md` (the picked concept), that concept's file (its numbers, poses
-and block list), and `games/<game>/mechanisms/$ARGUMENTS.md` if a previous session started it.
+and layout items) and its `.blockout.json` (exact pivot points, lengths, travel and angle limits: the geometry the
+mechanism has to match; `${CLAUDE_PLUGIN_ROOT}/reference/blockout-format.md` explains it), and `games/<game>/mechanisms/$ARGUMENTS.md` if a previous session started it.
 
 The student does the modelling (plates, tube, pockets). You do the parts and the numbers, through the bridge,
 and keep the mechanism matching the concept.
