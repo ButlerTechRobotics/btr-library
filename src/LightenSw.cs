@@ -25,6 +25,58 @@ namespace BtrLibrary
             public double[] To3d(PointD q) => V.Add(O, V.Add(V.Mul(X, q.x * MM), V.Mul(Y, q.y * MM)));
         }
 
+        /// <summary>
+        /// Lighten from an assembly: opens the plate's part in its own window (Open Part), selects the face there that
+        /// matches the one picked in the assembly (same area, same plane in part or assembly space), then runs Lighten.
+        /// </summary>
+        public static void RunOnComponent(ISldWorks app, IModelDoc2 asm, IComponent2 comp, IFace2 asmFace, Action<string, bool> status)
+        {
+            if (!(comp.GetModelDoc2() is IModelDoc2 model) || model.GetType() != (int)swDocumentTypes_e.swDocPART)
+            { status("Lighten needs a plate that is a part, not a sub-assembly.", true); return; }
+            double area = asmFace.GetArea();
+            var want = (double[])((ISurface)asmFace.GetSurface()).PlaneParams;   // normal xyz, point xyz
+
+            asm.ClearSelection2(true);
+            comp.Select4(false, null, false);
+            ((IAssemblyDoc)asm).OpenCompFile();
+            var part = app.ActiveDoc as IModelDoc2;
+            if (part == null || part.GetType() != (int)swDocumentTypes_e.swDocPART)
+            { status("Couldn't open the plate's part: right-click it › Open Part, select the face, then Lighten.", true); return; }
+
+            var mu = (IMathUtility)app.GetMathUtility();
+            var xf = comp.Transform2;
+            IFace2 best = null; double bestScore = double.MaxValue;
+            foreach (object b in (object[])((IPartDoc)part).GetBodies2((int)swBodyType_e.swSolidBody, true) ?? new object[0])
+                foreach (object o in (object[])((IBody2)b).GetFaces() ?? new object[0])
+                {
+                    var f = (IFace2)o;
+                    var su = (ISurface)f.GetSurface();
+                    if (!su.IsPlane() || Math.Abs(f.GetArea() - area) > 1e-6 * Math.Max(area, 1e-6)) continue;
+                    var pp = (double[])su.PlaneParams;
+                    double score = PlaneGap(pp, want);
+                    if (xf != null)
+                    {
+                        var n = (double[])((IMathVector)((IMathVector)mu.CreateVector(new[] { pp[0], pp[1], pp[2] })).MultiplyTransform(xf)).ArrayData;
+                        var p = (double[])((IMathPoint)((IMathPoint)mu.CreatePoint(new[] { pp[3], pp[4], pp[5] })).MultiplyTransform(xf)).ArrayData;
+                        score = Math.Min(score, PlaneGap(new[] { n[0], n[1], n[2], p[0], p[1], p[2] }, want));
+                    }
+                    if (score < bestScore) { bestScore = score; best = f; }
+                }
+            if (best == null || bestScore > 1e-4)
+            { status("Opened the plate's part, but couldn't find the same face: select it there and press A.", true); return; }
+            part.ClearSelection2(true);
+            ((IEntity)best).Select4(false, null);
+            Run(app, status);
+        }
+
+        /// <summary>How far apart two planes (normal, point) are: normal mismatch plus the point's distance off the other plane.</summary>
+        private static double PlaneGap(double[] a, double[] b)
+        {
+            double dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            if (dot < 0.9999) return double.MaxValue;
+            return (1 - dot) + Math.Abs((a[3] - b[3]) * b[0] + (a[4] - b[4]) * b[1] + (a[5] - b[5]) * b[2]);
+        }
+
         public static void Run(ISldWorks app, Action<string, bool> status)
         {
             var doc = app.ActiveDoc as IModelDoc2;

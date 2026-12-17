@@ -262,6 +262,20 @@ Rules learned building it:
 - **Hardware.EnsureConfig asks the loaded copy first** (`GetConfigurationByName`). Asking the file on disk while the part was loaded and changed missed existing configurations, so a run tried to re-add them, couldn't save the read-only part and dropped those bolts. A loaded read-only copy is made writable before a genuinely new length is saved.
 - **BridgeHost.OnUi catches exceptions on the UI thread** and rethrows them on the bridge thread. Otherwise a run_csharp exception showed WinForms' unhandled-exception dialog inside SOLIDWORKS.
 
+## Box tube and the A popup's tools (added 2026-12-16, verified in SOLIDWORKS)
+
+- **Box tube** (Hardware.BoxTube): type `2x1 x 24` (or `box tube 1x1x1/8 x 12`) in the A popup.
+  - Lines are offered for each wall (1/16" and 1/8" unless one is typed) and, for rectangular tube, each drilled-face choice: every face, wide faces only, narrow faces only.
+  - #10 clearance holes (0.196") on a 0.5" grid: rows are the grid points at least 0.5" in from a face's edges (1" face → 1 row, 2" face → 3), stations are 0.5" apart, centred, at least 0.25" from the ends.
+  - Built as an extruded rectangle pair along +Z, then one both-ways through-all cut per reference plane (Top drills the W faces, Right the H faces), sketched through ModelToSketchTransform.
+  - 6061 on every configuration, read back to check ("6061 Alloy", then "6061-T6 (SS)").
+  - Saved once per size in `_btr-hardware` and inserted at the origin, unmated.
+- **Tools in the A popup** (QuickInsert.BuildTools), listed under the selection's lines and found by name when typing:
+  - Box tube and Screw by size type a start into the box.
+  - Lighten, Auto-assemble, Bolt holes and Gears/belt/chain are greyed, saying what to select, until the selection fits.
+- **A works in parts too** (Hotkeys): tools only, for Lighten. Shift+A stays assembly-only.
+- **Lighten from an assembly** (LightenSw.RunOnComponent): selects the component, then `IAssemblyDoc.OpenCompFile`. It finds the same face in the part by area plus plane (in part or assembly space), selects it and runs Lighten.
+
 ## BTR Lighten (added 2026-12-15, verified in SOLIDWORKS on a Test Gearbox plate)
 
 ⋯ › "Lighten selected face…" in a PART (not an assembly): select the plate's flat face first. Lighten.cs follows
@@ -277,5 +291,5 @@ patterns render right. Settings remembered in HKCU `Lighten`. Not done yet: cust
 
 Next for the FRCShaper tools: toothed belts, split 15 mm pulleys, tooth phasing / gear mates, gears from a layout sketch, belts/chain C-C, motor planetaries, config pills in the A popup.
 
-FRC generators (box tube with 0.5" hole pattern, hex shaft, belt/chain C-C calculator), favorites/recents,
+FRC generators (hex shaft, belt/chain C-C calculator; box tube done 2026-12-16), favorites/recents,
 more vendors (REV, Thrifty Bot, Swyft, AndyMark, hardware).

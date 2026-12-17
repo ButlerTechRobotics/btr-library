@@ -22,7 +22,9 @@ namespace BtrLibrary
         {
             public string Text, Sub;
             public bool Context;
-            public Func<string> Run;   // returns a status message
+            public Func<string> Run;   // returns a status message (null: the tool reported its own)
+            public string Complete;    // picking it types this into the box instead of running
+            public string Keys;        // extra search words for a tool line
         }
 
         private readonly ISldWorks _app;
@@ -30,6 +32,8 @@ namespace BtrLibrary
         private readonly List<LibraryItem> _items;
         private readonly List<Sel> _sel;
         private readonly List<Line> _context = new List<Line>();
+        private readonly List<Line> _tools = new List<Line>();
+        private readonly bool _part;   // opened in a part: tools only (no library or generated parts)
         private readonly Action<string, bool> _status;
         private readonly TextBox _box = new TextBox();
         private readonly ListBox _list = new ListBox();
@@ -40,12 +44,14 @@ namespace BtrLibrary
         public static void Open(ISldWorks app, List<LibraryItem> items, Action<string, bool> status)
         {
             var doc = app.ActiveDoc as IModelDoc2;
-            if (doc == null || doc.GetType() != (int)swDocumentTypes_e.swDocASSEMBLY)
+            int type = doc?.GetType() ?? 0;
+            if (type != (int)swDocumentTypes_e.swDocASSEMBLY && type != (int)swDocumentTypes_e.swDocPART)
             {
-                status("Part search works in an assembly.", true);
+                status("Part search works in an assembly (and its tools in a part).", true);
                 return;
             }
-            var form = new QuickInsert(app, doc, items, Geo.ReadSelection(app, doc), status);
+            bool part = type == (int)swDocumentTypes_e.swDocPART;
+            var form = new QuickInsert(app, doc, items, part ? new List<Sel>() : Geo.ReadSelection(app, doc), status);
             var pos = Cursor.Position;
             var wa = Screen.FromPoint(pos).WorkingArea;
             form.Location = new Point(Math.Max(wa.Left, Math.Min(pos.X - 20, wa.Right - form.Width)),
@@ -58,6 +64,7 @@ namespace BtrLibrary
         private QuickInsert(ISldWorks app, IModelDoc2 doc, List<LibraryItem> items, List<Sel> sel, Action<string, bool> status)
         {
             _app = app; _doc = doc; _items = items; _sel = sel; _status = status;
+            _part = doc.GetType() == (int)swDocumentTypes_e.swDocPART;
             using (var g = CreateGraphics()) _s = g.DpiX / 96f;
 
             FormBorderStyle = FormBorderStyle.None;
@@ -99,7 +106,8 @@ namespace BtrLibrary
             inner.Controls.Add(boxHost);
             inner.Controls.Add(_hint);
 
-            BuildContext();
+            if (!_part) BuildContext();
+            BuildTools();
             _hint.Text = HintText();
             _box.TextChanged += (s, e) => Fill();
             KeyDown += OnKey;
@@ -113,6 +121,7 @@ namespace BtrLibrary
 
         private string HintText()
         {
+            if (_part) return "↑↓ pick   Enter run   Esc close   ·   In a part: tools only. Parts go in from an assembly.";
             string what;
             if (_sel.Count == 0) what = "Nothing selected: the part goes in at the origin.";
             else if (_context.Count > 0) what = "Lines at the top use your selection.";
@@ -222,17 +231,24 @@ namespace BtrLibrary
         {
             var q = _box.Text.Trim();
             var lines = new List<Line>();
-            if (q.Length == 0) lines.AddRange(_context);
-
-            // "10-32 x 1.5": a generated screw.
-            var screw = ParseScrew(q);
-            if (screw != null) lines.Add(screw);
-
-            foreach (var item in Search.Find(_items, q).Take(60))
+            if (q.Length == 0) { lines.AddRange(_context); lines.AddRange(_tools); }
+            else if (!_part)
             {
-                var it = item;
-                lines.Add(new Line { Text = it.Name, Sub = it.Vendor + " · " + it.Category, Run = () => InsertItem(it) });
+                // "10-32 x 1.5": a generated screw.
+                var screw = ParseScrew(q);
+                if (screw != null) lines.Add(screw);
+                // "2x1 x 24", "box tube 1x1x1/8 x 12": a generated hole-patterned tube.
+                lines.AddRange(ParseTube(q));
             }
+            if (q.Length > 0)
+                lines.AddRange(_tools.Where(t => Search.Matches(t.Text + " " + t.Keys, q)));
+
+            if (!_part)
+                foreach (var item in Search.Find(_items, q).Take(60))
+                {
+                    var it = item;
+                    lines.Add(new Line { Text = it.Name, Sub = it.Vendor + " · " + it.Category, Run = () => InsertItem(it) });
+                }
             if (q.Length > 0) lines.AddRange(_context.Where(c => Search.Matches(c.Text, q)));
 
             _list.BeginUpdate();
@@ -258,6 +274,108 @@ namespace BtrLibrary
             };
         }
 
+        /// <summary>
+        /// The BTR tools, always listed under the selection's lines (and found by name when typing). A tool that needs
+        /// a selection it doesn't have is greyed, with what to select in its second line.
+        /// </summary>
+        private void BuildTools()
+        {
+            const string T = "BTR tool · ";
+            if (_part)
+            {
+                var face = SelectedFace(_doc);
+                bool flat = face != null && ((ISurface)face.GetSurface()).IsPlane();
+                _tools.Add(new Line
+                {
+                    Text = "Lighten this face", Keys = "lighten pocket isogrid ribs weight",
+                    Sub = T + (flat ? "Pockets and ribs cut into the plate, with a preview to tune first" : "Select the plate's flat face first, then press A"),
+                    Run = flat ? () => { LightenSw.Run(_app, _status); return (string)null; } : (Func<string>)null,
+                });
+                _tools.Add(new Line { Text = "Box tube, bolts, gears, belts, motors", Keys = "tube bolt gear belt chain motor auto assemble screw", Sub = T + "Press A in an assembly for these", Run = null });
+                return;
+            }
+
+            _tools.Add(new Line
+            {
+                Text = "Box tube", Keys = "tube box frame rail 2x1 1x1", Complete = "2x1 x ",
+                Sub = T + "Hole-patterned 6061 tube made to length · type its size and length (2x1 x 24)",
+            });
+
+            var one = _sel.Count == 1 ? _sel[0] : null;
+            bool plate = one != null && one.Flat != null && one.Hex == null && one.Comp != null;
+            _tools.Add(new Line
+            {
+                Text = plate ? "Lighten this plate" : "Lighten a plate", Keys = "lighten pocket isogrid ribs weight",
+                Sub = T + (plate ? "Opens the plate's part with this face selected, then the Lighten preview" : "Select the plate's flat face first, then press A"),
+                Run = plate ? () => { LightenSw.RunOnComponent(_app, _doc, one.Comp, one.Flat.Face, _status); return (string)null; } : (Func<string>)null,
+            });
+            _tools.Add(new Line
+            {
+                Text = "Auto-assemble (Shift+A)", Keys = "auto assemble gearbox motor bearing shaft plate",
+                Sub = T + "Finds the plates' holes and plans motors, bearings, shafts, gears and screws · a list to check first",
+                Run = () => { AutoAssembler.Run(_app, _items, _status); return (string)null; },
+            });
+            if (!_context.Exists(c => c.Text.StartsWith("Bolt ")))
+                _tools.Add(new Line { Text = "Bolt holes", Keys = "bolt screw nut locknut tapped", Sub = T + "Select a plate's face or one hole, then press A", Run = null });
+            if (_sel.Count < 2)
+                _tools.Add(new Line { Text = "Gears, belt or chain", Keys = "gear belt chain pulley sprocket ratio", Sub = T + "Select two holes or shafts on parallel axes, then press A", Run = null });
+            _tools.Add(new Line { Text = "Screw by size", Keys = "screw shcs bolt", Complete = "10-32 x ", Sub = T + "Type size and length (10-32 x 1.5) · goes in the selected hole" });
+        }
+
+        private static IFace2 SelectedFace(IModelDoc2 doc)
+        {
+            try
+            {
+                var sm = (ISelectionMgr)doc.SelectionManager;
+                return sm.GetSelectedObjectCount2(-1) == 1 ? sm.GetSelectedObject6(1, -1) as IFace2 : null;
+            }
+            catch { return null; }
+        }
+
+        /// <summary>
+        /// "2x1 x 24" or "box tube 1x1x1/8 x 12": a line per choice of wall (1/16" and 1/8" unless one was typed) and,
+        /// for a rectangular tube, of drilled faces (all, the wide faces only, the narrow faces only).
+        /// </summary>
+        private List<Line> ParseTube(string q)
+        {
+            var lines = new List<Line>();
+            var t = Regex.Replace(q.ToLowerInvariant(), @"\b(box|tube|tubing)\b|""|\bin\b", " ").Trim();
+            bool asked = Regex.IsMatch(q.ToLowerInvariant(), @"\b(box|tube)");
+            var m = Regex.Match(t, @"^(\d*\.?\d+)\s*x\s*(\d*\.?\d+)(?:\s*x\s*([\d./]+))?\s*(?:x|\s)\s*([\d./]+)$");
+            if (!m.Success)
+            {
+                if (asked) lines.Add(new Line { Text = "Box tube: type its size and length", Sub = "e.g. 2x1 x 24 · 1x1x1/8 x 12 (both walls are offered unless you type one)", Run = null });
+                return lines;
+            }
+            double w = Search.ParseInches(m.Groups[1].Value), h = Search.ParseInches(m.Groups[2].Value);
+            double len = Search.ParseInches(m.Groups[4].Value);
+            var walls = m.Groups[3].Success ? new[] { Search.ParseInches(m.Groups[3].Value) } : new[] { 0.0625, 0.125 };
+            if (w < 0.5 || h < 0.5 || w > 4 || h > 4 || len <= 0 || len > 120) return lines;
+            bool square = Math.Abs(w - h) < 1e-6;
+            var holeKinds = square ? new[] { Hardware.TubeHoles.All } : new[] { Hardware.TubeHoles.All, Hardware.TubeHoles.Wide, Hardware.TubeHoles.Narrow };
+            double wide = Math.Max(w, h), narrow = Math.Min(w, h);
+            int perRow = Hardware.TubeStations(len).Length;
+            foreach (var wall in walls)
+            {
+                if (wall <= 0 || wall > 0.25 || wall >= Math.Min(w, h) / 2) continue;
+                foreach (var hk in holeKinds)
+                {
+                    var holes = hk; var wl = wall;
+                    string where = hk == Hardware.TubeHoles.All ? "holes on every face"
+                                 : hk == Hardware.TubeHoles.Wide ? $"holes on the {wide:0.###}\" faces only"
+                                 : $"holes on the {narrow:0.###}\" faces only";
+                    string size = $"{w:0.###}x{h:0.###}x{wl:0.####}";
+                    lines.Add(new Line
+                    {
+                        Text = $"{w:0.###}x{h:0.###} box tube x {Hardware.Fmt(len).Replace("in", "\"")} · {Hardware.Frac(wl)}\" wall · {where}",
+                        Sub = $"Made for you · 6061 aluminum · #10 holes on a 0.5\" grid, {perRow} per row · at the origin, along Z",
+                        Run = () => InsertGenerated(Hardware.BoxTube(_app, w, h, wl, len, holes), $"{size} x {len:0.###}\" box tube", mate: false),
+                    });
+                }
+            }
+            return lines;
+        }
+
         // ---------------------------------------------------------------- running
 
         private void OnKey(object sender, KeyEventArgs e)
@@ -274,21 +392,29 @@ namespace BtrLibrary
 
         private void RunSelected()
         {
-            if (!(_list.SelectedItem is Line l) || l.Run == null) return;
+            if (!(_list.SelectedItem is Line l)) return;
+            if (l.Complete != null)
+            {
+                _box.Text = l.Complete;
+                _box.SelectionStart = _box.Text.Length;
+                _box.Focus();
+                return;
+            }
+            if (l.Run == null) return;
             _running = true;
             Hide();
             var old = Cursor.Current;
             Cursor.Current = Cursors.WaitCursor;
-            try { _status(l.Run(), false); }
+            try { var msg = l.Run(); if (msg != null) _status(msg, false); }
             catch (Exception ex) { _status(ex.Message, true); }
             finally { Cursor.Current = old; Close(); }
         }
 
         private string InsertItem(LibraryItem item) => Inserter.Insert(_app, item, "", _sel);
 
-        private string InsertGenerated(string path, string name)
+        private string InsertGenerated(string path, string name, bool mate = true)
         {
-            var targets = _sel.FindAll(t => t.Round != null || t.Hex != null);
+            var targets = mate ? _sel.FindAll(t => t.Round != null || t.Hex != null) : new List<Sel>();
             int mated = 0; List<IComponent2> comps;
             using (Inserter.Undo(_doc, "BTR Insert " + name))
             {
