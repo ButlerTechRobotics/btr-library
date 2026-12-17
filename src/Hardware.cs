@@ -109,6 +109,15 @@ namespace BtrLibrary
                 if (drillW) CutHoles(app, doc, 1, TubeRows(wIn).SelectMany(x => along.Select(z => new[] { x * In, 0, z * In })));
                 if (drillH) CutHoles(app, doc, 2, TubeRows(hIn).SelectMany(y => along.Select(z => new[] { 0, y * In, z * In })));
                 SetAluminum(doc);
+                // What the tube is, for the out-of-date check: "W x H x wall | length | holes", inches.
+                try
+                {
+                    doc.Extension.CustomPropertyManager[""].Add3("BTR Tube",
+                        (int)swCustomInfoType_e.swCustomInfoText,
+                        $"{wIn.ToString("0.###", Inv)}x{hIn.ToString("0.###", Inv)}x{wallIn.ToString("0.####", Inv)}|{lengthIn.ToString("0.###", Inv)}|{holes}",
+                        (int)swCustomPropertyAddOption_e.swCustomPropertyReplaceValue);
+                }
+                catch { }
             });
 
         /// <summary>File name tag for which faces have holes ("" = every face).</summary>
@@ -123,7 +132,7 @@ namespace BtrLibrary
         /// 6061 aluminum on every configuration, checked by reading it back. "6061 Alloy" is the name in SOLIDWORKS
         /// Materials (read back fine 2026-12-16); "6061-T6 (SS)" is the fallback in case a library lacks it.
         /// </summary>
-        private static void SetAluminum(IModelDoc2 doc)
+        internal static void SetAluminum(IModelDoc2 doc)
         {
             if (!(doc is IPartDoc part)) return;
             var configs = (doc.GetConfigurationNames() as string[]) ?? new string[0];
@@ -457,7 +466,13 @@ namespace BtrLibrary
         {
             string path = Path.Combine(Folder, name + ".SLDPRT");
             if (File.Exists(path)) return path;
+            return MakeAt(app, path, build);
+        }
 
+        /// <summary>Builds a new part with <paramref name="build"/> and saves it at <paramref name="path"/> (overwrites).</summary>
+        internal static string MakeAt(ISldWorks app, string path, Action<IModelDoc2> build)
+        {
+            string name = Path.GetFileNameWithoutExtension(path);
             string template = app.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swDefaultTemplatePart);
             if (string.IsNullOrEmpty(template) || !File.Exists(template))
                 throw new InvalidOperationException(
@@ -485,6 +500,96 @@ namespace BtrLibrary
                 app.CloseDoc(File.Exists(path) ? path : doc.GetTitle());
             }
             return path;
+        }
+
+        /// <summary>One piece of a plate outline in the plate's own XY (metres): a line, an arc or a full circle.</summary>
+        internal sealed class PlateSeg
+        {
+            public bool Arc, Circle;
+            public double X1, Y1, X2, Y2;   // line ends; arc start/end
+            public double Cx, Cy, R;        // arc/circle centre and radius
+            public int Dir;                 // arc: 1 counter-clockwise, -1 clockwise
+        }
+
+        /// <summary>Plate side relative to its sketch: in front (+Z), behind (−Z) or centred on it.</summary>
+        public enum PlateSide { Front, Back, Centred }
+
+        /// <summary>
+        /// A plate at <paramref name="path"/>: the outline and hole segments sketched on Front (same XY as the source
+        /// sketch), extruded <paramref name="thickIn"/>, 6061, with a "BTR Plate" property. Always a new file.
+        /// </summary>
+        public static string Plate(ISldWorks app, string path, List<PlateSeg> segs, double thickIn, PlateSide side, string source, bool cornerAtOrigin = true)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            return MakeAt(app, path, doc =>
+            {
+                var front = FrontPlane(doc) ?? throw new InvalidOperationException("The part template has no Front plane.");
+                doc.ClearSelection2(true);
+                front.Select2(false, 0);
+                var sk = doc.SketchManager;
+                sk.InsertSketch(true);
+                bool db = sk.AddToDB, show = sk.DisplayWhenAdded;
+                sk.AddToDB = true;
+                sk.DisplayWhenAdded = false;
+                try
+                {
+                    foreach (var g in segs)
+                    {
+                        if (g.Circle) sk.CreateCircleByRadius(g.Cx, g.Cy, 0, g.R);
+                        else if (g.Arc) sk.CreateArc(g.Cx, g.Cy, 0, g.X1, g.Y1, 0, g.X2, g.Y2, 0, (short)g.Dir);
+                        else sk.CreateLine(g.X1, g.Y1, 0, g.X2, g.Y2, 0);
+                    }
+                }
+                finally { sk.AddToDB = db; sk.DisplayWhenAdded = show; }
+                FullyDefine(doc, cornerAtOrigin);
+                int end = side == PlateSide.Centred ? (int)swEndConditions_e.swEndCondMidPlane : (int)swEndConditions_e.swEndCondBlind;
+                var feat = doc.FeatureManager.FeatureExtrusion2(true, false, side == PlateSide.Back, end, 0, thickIn * In, 0,
+                    false, false, false, false, 0, 0, false, false, false, false,
+                    true, true, true, (int)swStartConditions_e.swStartSketchPlane, 0, false);
+                if (feat == null)
+                {
+                    try { sk.InsertSketch(true); } catch { }
+                    throw new InvalidOperationException("SOLIDWORKS couldn't extrude the plate: is the outline closed, with no overlapping lines?");
+                }
+                ((IFeature)feat).Name = "Plate";
+                SetAluminum(doc);
+                try
+                {
+                    doc.Extension.CustomPropertyManager[""].Add3("BTR Plate", (int)swCustomInfoType_e.swCustomInfoText,
+                        $"{thickIn.ToString("0.####", Inv)}|{side}|{source}", (int)swCustomPropertyAddOption_e.swCustomPropertyReplaceValue);
+                }
+                catch { }
+            });
+        }
+
+        /// <summary>
+        /// Makes the open sketch black: the point on the origin (a corner, or a circle's centre) is tied to it, then
+        /// SOLIDWORKS' Fully Define Sketch adds baseline dimensions and relations. Without the origin tie it added
+        /// 17 dimensions and stayed blue; with it, fully defined (gusset trial, 2026-12-16). Failures only get logged.
+        /// </summary>
+        private static void FullyDefine(IModelDoc2 doc, bool cornerAtOrigin)
+        {
+            try
+            {
+                var sk = doc.SketchManager;
+                doc.ClearSelection2(true);
+                bool o1 = doc.Extension.SelectByID2("Point1@Origin", "EXTSKETCHPOINT", 0, 0, 0, false, 0, null, 0);
+                bool o2 = doc.Extension.SelectByID2("", "SKETCHPOINT", 0, 0, 0, true, 0, null, 0);
+                if (o1 && o2) doc.SketchAddConstraints("sgCOINCIDENT");
+                doc.ClearSelection2(true);
+                int rel = (int)(swSketchFullyDefineRelationType_e.swSketchFullyDefineRelationType_Horizontal
+                              | swSketchFullyDefineRelationType_e.swSketchFullyDefineRelationType_Vertical
+                              | swSketchFullyDefineRelationType_e.swSketchFullyDefineRelationType_Coincident
+                              | swSketchFullyDefineRelationType_e.swSketchFullyDefineRelationType_Equal);
+                int r = sk.FullyDefineSketch(true, true, rel, true, (int)swAutodimScheme_e.swAutodimSchemeBaseline, null,
+                                             (int)swAutodimScheme_e.swAutodimSchemeBaseline, null,
+                                             (int)swAutodimHorizontalPlacement_e.swAutodimHorizontalPlacementBelow,
+                                             (int)swAutodimVerticalPlacement_e.swAutodimVerticalPlacementLeft);
+                var status = (swConstrainedStatus_e)(sk.ActiveSketch?.GetConstrainedStatus() ?? 0);
+                if (status != swConstrainedStatus_e.swFullyConstrained)
+                    MateLog.Write($"plate sketch: origin tie {o1}/{o2}, Fully Define {(swAutodimStatus_e)r}, sketch {status}");
+            }
+            catch (Exception ex) { MateLog.Write("plate sketch: Fully Define failed: " + ex.Message); }
         }
 
         /// <summary>Sketches on the Front plane and extrudes blind (reverse = toward -Z).</summary>

@@ -21,6 +21,8 @@ src/
   Hardware.cs         ScrewSize table; generates SHCS / Nylock / spacer / hex shaft parts into <library>\_btr-hardware
   Fasteners.cs        Bolt plan from head hole(s) + far hole/face: grip → stock length, nut, gap spacer
   Motors.cs           MotorKind table (bolt circles); mount = centre hole + bolt hole; mates motor by finding its ring
+  TubeFrame.cs        Box tube along layout sketch lines: card, corners (L/T trims), mates, records
+  PlateSketch.cs      Plate from a closed sketch outline: loops → part (fully defined sketch) → placed and held
   QuickInsert.cs      A-key popup (search + context lines from the selection) and Search.Norm (1/2 = .5 = 0.500)
   AutoAssembler.cs    Shift+A: scans plate holes → plan card (motors, bearings, hex shafts, screws) → build in one undo
   Gears.cs            20DP gear families by bore (hex/SplineXS/Falcon/8mm key), C-C pair finder, build (hex mates + coplanar)
@@ -275,6 +277,29 @@ Rules learned building it:
   - Lighten, Auto-assemble, Bolt holes and Gears/belt/chain are greyed, saying what to select, until the selection fits.
 - **A works in parts too** (Hotkeys): tools only, for Lighten. Shift+A stays assembly-only.
 - **Lighten from an assembly** (LightenSw.RunOnComponent): selects the component, then `IAssemblyDoc.OpenCompFile`. It finds the same face in the part by area plus plane (in part or assembly space), selects it and runs Lighten.
+
+## Tubes from sketch lines and Plate from sketch (added 2026-12-16, verified in SOLIDWORKS on scratchpad Frame Test)
+
+**Tubes along layout lines** (TubeFrame.cs): select lines of a layout part's sketch, or of a sketch in the assembly (not in sketch edit), then A → "Box tube along N sketch lines".
+- **Card:** size, wall, holes, and Flat (wide faces on the sketch plane) or Standing.
+- **Reading a line:** ends via ISketch.ModelToSketchTransform.Inverse, then comp.Transform2 for a component's sketch.
+- **Sketch plane:** the sketch feature's RefPlane parent; in assembly context `comp.FeatureByName(name)`. A sketch on a face has no plane, so its tube can turn about its line.
+- **Mates (by selection):** planes and sketch entities aren't IEntity, so Mater's helpers can't take them.
+  - Tube Top (Flat) or Right (Standing) plane coincident with the sketch plane, the other plane coincident with the line.
+  - Front plane coincident with the start point, or a distance mate when the end is trimmed. The distance mate is checked after a rebuild and flipped if wrong.
+- **Corners** (FindJoints, Cuts): L = shared ends (the longer tube runs through), T = an end partway along another line.
+  - The butting tube stops a·(1+|cos φ|)/sin φ from the joint (a = in-plane half-width).
+  - At an L the through tube is extended to cover the butting tube's end.
+  - Verified 2026-12-16: 24/12/10" lines → 25/11/7" tubes.
+- **Records for the coming out-of-date check:** an assembly custom property per tube, `BTR Tube <component>` = `v1|group|line|start|end|startEnd|endEnd`. The line itself is found through the tube's mate.
+  - Tube parts also carry `BTR Tube` = `WxHxwall|length|holes`.
+
+**Plate from sketch** (PlateSketch.cs): an assembly sketch can't be extruded, so this makes a real part. Click one line of a closed outline, then A → "Plate from this sketch".
+- **Outlines:** lines, arcs and circles are chained into closed loops (points matched to 0.01 mm, exactly two segments per point). Nesting is by area plus point-in-polygon: even depth = plate outline, its direct children = holes. Splines are skipped with a note.
+- **The part:** saved as `<assembly folder>\Plates\<asm> - <sketch> plate.SLDPRT` (never overwritten), 6061, with a `BTR Plate` property. Its origin is on the outline's lowest-left corner.
+- **Fully defined:** that corner is made coincident with Point1@Origin, then `SketchManager.FullyDefineSketch` runs (baseline dimensions; horizontal, vertical, coincident and equal relations). Without the origin tie it added 17 dimensions and stayed under-defined.
+- **Placement:** exactly on the sketch. Fixed for an assembly sketch, lock-mated (swMateLOCK) to the component for a sketch inside a part.
+- **A plate's own sketch is skipped.** It lies exactly on the assembly sketch, and picking it locked a new plate to the old one.
 
 ## BTR Lighten (added 2026-12-15, verified in SOLIDWORKS on a Test Gearbox plate)
 

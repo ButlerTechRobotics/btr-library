@@ -133,6 +133,32 @@ namespace BtrLibrary
 
         private void BuildContext()
         {
+            // A closed sketch outline: a real plate part from it (an assembly sketch can't be extruded).
+            var plateNotes = new List<string>();
+            var plates = PlateSketch.Read(_app, _doc, plateNotes);
+            if (plates.Count > 0)
+                _context.Add(new Line
+                {
+                    Context = true,
+                    Text = plates.Count == 1 ? $"Plate from this sketch ({plates[0].WIn:0.##}\" x {plates[0].HIn:0.##}\")" : $"{plates.Count} plates from these sketch outlines",
+                    Sub = "A real 6061 part from the closed outline, its inner loops as holes · placed on the sketch · pick thickness and side",
+                    Run = () => PlateSketch.Run(_app, _doc, plates, plateNotes),
+                });
+            else if (plateNotes.Count > 0)
+                _context.Add(new Line { Context = true, Text = "Plate from sketch: nothing to make", Sub = plateNotes[0], Run = null });
+
+            // Layout sketch lines: a box tube on each, mated to it.
+            var tubeLines = TubeFrame.ReadLines(_app, _doc);
+            if (tubeLines.Count > 0)
+                _context.Add(new Line
+                {
+                    Context = true,
+                    Text = $"Box tube along {(tubeLines.Count == 1 ? "this sketch line" : tubeLines.Count + " sketch lines")} ("
+                           + string.Join(", ", tubeLines.Take(4).Select(t => Hardware.Fmt(t.LengthIn).Replace("in", "\""))) + (tubeLines.Count > 4 ? ", …" : "") + ")",
+                    Sub = "Made to each line's length and mated to it · pick size, wall, holes and which way the wide side faces",
+                    Run = () => TubeFrame.Run(_app, _doc, tubeLines),
+                });
+
             // Motor mount: middle hole + a bolt hole of its circle.
             var mount = Motors.Mount(_sel);
             if (mount != null)
@@ -298,7 +324,7 @@ namespace BtrLibrary
             _tools.Add(new Line
             {
                 Text = "Box tube", Keys = "tube box frame rail 2x1 1x1", Complete = "2x1 x ",
-                Sub = T + "Hole-patterned 6061 tube made to length · type its size and length (2x1 x 24)",
+                Sub = T + "Hole-patterned 6061 tube · type size and length (2x1 x 24), or select layout sketch lines first",
             });
 
             var one = _sel.Count == 1 ? _sel[0] : null;
