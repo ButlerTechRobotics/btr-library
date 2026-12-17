@@ -83,6 +83,121 @@ namespace BtrLibrary
                     sk.CreateCircleByRadius(0, 0, 0, 0.159 * In / 2);
                 }, lengthIn * In, false));
 
+        /// <summary>Hole spacing and size of the generic FRC hole pattern: #10 clearance on a 0.5" grid.</summary>
+        public const double TubePitchIn = 0.5, TubeHoleIn = 0.196;
+        private static readonly System.Globalization.CultureInfo Inv = System.Globalization.CultureInfo.InvariantCulture;
+
+        /// <summary>
+        /// Aluminum box tube <paramref name="wIn"/> x <paramref name="hIn"/> (X x Y) with the given wall, running
+        /// <paramref name="lengthIn"/> along +Z from the origin. Every face has #10 holes on a 0.5" grid: rows at
+        /// TubeRows across the face, holes TubeStations along the length (centred, so both ends match).
+        /// </summary>
+        public static string BoxTube(ISldWorks app, double wIn, double hIn, double wallIn, double lengthIn, TubeHoles holes = TubeHoles.All) =>
+            Ensure(app, $"Box Tube {wIn.ToString("0.###", Inv)}x{hIn.ToString("0.###", Inv)}x{wallIn.ToString("0.####", Inv)} x {Fmt(lengthIn)}{TubeHolesTag(wIn, hIn, holes)}", doc =>
+            {
+                double w = wIn * In / 2, h = hIn * In / 2, t = wallIn * In;
+                Extrude(doc, sk =>
+                {
+                    sk.CreateCornerRectangle(-w, -h, 0, w, h, 0);
+                    sk.CreateCornerRectangle(-w + t, -h + t, 0, w - t, h - t, 0);
+                }, lengthIn * In, false);
+                var along = TubeStations(lengthIn);
+                // Top plane (normal Y) drills the two W-wide faces; Right plane (normal X) the two H-wide faces.
+                bool square = Math.Abs(wIn - hIn) < 1e-6;
+                bool drillW = square || holes == TubeHoles.All || (holes == TubeHoles.Wide) == (wIn >= hIn);
+                bool drillH = square || holes == TubeHoles.All || (holes == TubeHoles.Wide) == (hIn > wIn);
+                if (drillW) CutHoles(app, doc, 1, TubeRows(wIn).SelectMany(x => along.Select(z => new[] { x * In, 0, z * In })));
+                if (drillH) CutHoles(app, doc, 2, TubeRows(hIn).SelectMany(y => along.Select(z => new[] { 0, y * In, z * In })));
+                SetAluminum(doc);
+            });
+
+        /// <summary>File name tag for which faces have holes ("" = every face).</summary>
+        public static string TubeHolesTag(double wIn, double hIn, TubeHoles holes)
+        {
+            if (holes == TubeHoles.All || Math.Abs(wIn - hIn) < 1e-6) return "";
+            double face = holes == TubeHoles.Wide ? Math.Max(wIn, hIn) : Math.Min(wIn, hIn);
+            return $" ({face.ToString("0.###", Inv)}in faces drilled)";
+        }
+
+        /// <summary>
+        /// 6061 aluminum on every configuration, checked by reading it back. "6061 Alloy" is the name in SOLIDWORKS
+        /// Materials (read back fine 2026-12-16); "6061-T6 (SS)" is the fallback in case a library lacks it.
+        /// </summary>
+        private static void SetAluminum(IModelDoc2 doc)
+        {
+            if (!(doc is IPartDoc part)) return;
+            var configs = (doc.GetConfigurationNames() as string[]) ?? new string[0];
+            foreach (var name in new[] { "6061 Alloy", "6061-T6 (SS)" })
+            {
+                bool all = true;
+                foreach (var cfg in configs.DefaultIfEmpty(""))
+                {
+                    try { part.SetMaterialPropertyName2(cfg, "SOLIDWORKS Materials", name); } catch { }
+                    string got;
+                    try { got = part.GetMaterialPropertyName2(cfg, out _); } catch { got = null; }
+                    if (!string.Equals(got, name, StringComparison.OrdinalIgnoreCase)) all = false;
+                }
+                if (all) return;
+            }
+            MateLog.Write("box tube: couldn't set 6061 aluminum");
+        }
+
+        /// <summary>Which faces of a rectangular tube get the hole pattern.</summary>
+        public enum TubeHoles { All, Wide, Narrow }
+
+        /// <summary>Row offsets across a face (in): the 0.5" grid points at least 0.5" in from both edges.</summary>
+        public static double[] TubeRows(double faceIn)
+        {
+            int k = (int)Math.Floor((faceIn / 2 - TubePitchIn) / TubePitchIn + 1e-6);
+            if (k < 0) return new[] { 0.0 };
+            return Enumerable.Range(-k, 2 * k + 1).Select(i => i * TubePitchIn).ToArray();
+        }
+
+        /// <summary>Hole positions along the tube (in), 0.5" apart, centred, at least 0.25" from each end.</summary>
+        public static double[] TubeStations(double lengthIn)
+        {
+            int n = (int)Math.Floor((lengthIn - 2 * 0.25) / TubePitchIn + 1e-6) + 1;
+            if (n < 1) return new double[0];
+            double first = (lengthIn - (n - 1) * TubePitchIn) / 2;
+            return Enumerable.Range(0, n).Select(i => first + i * TubePitchIn).ToArray();
+        }
+
+        /// <summary>Circles at model points on reference plane <paramref name="planeIndex"/> (0 Front, 1 Top, 2 Right),
+        /// cut through all in both directions.</summary>
+        private static void CutHoles(ISldWorks app, IModelDoc2 doc, int planeIndex, IEnumerable<double[]> centres)
+        {
+            var pts = centres.ToList();
+            if (pts.Count == 0) return;
+            var plane = RefPlane(doc, planeIndex) ?? throw new InvalidOperationException("The part template is missing a reference plane.");
+            doc.ClearSelection2(true);
+            plane.Select2(false, 0);
+            var sk = doc.SketchManager;
+            sk.InsertSketch(true);
+            var xf = sk.ActiveSketch?.ModelToSketchTransform ?? throw new InvalidOperationException("Couldn't start a sketch for the tube holes.");
+            var mu = (IMathUtility)app.GetMathUtility();
+            bool db = sk.AddToDB, show = sk.DisplayWhenAdded;
+            sk.AddToDB = true;
+            sk.DisplayWhenAdded = false;
+            try
+            {
+                foreach (var p in pts)
+                {
+                    var s = (double[])((IMathPoint)((IMathPoint)mu.CreatePoint(p)).MultiplyTransform(xf)).ArrayData;
+                    sk.CreateCircleByRadius(s[0], s[1], 0, TubeHoleIn * In / 2);
+                }
+            }
+            finally { sk.AddToDB = db; sk.DisplayWhenAdded = show; }
+            // Sd = false: both directions, each through all.
+            var cut = doc.FeatureManager.FeatureCut4(false, false, false, (int)swEndConditions_e.swEndCondThroughAll, (int)swEndConditions_e.swEndCondThroughAll,
+                0.01, 0.01, false, false, false, false, 0, 0, false, false, false, false, false, true, true, true, true, false,
+                (int)swStartConditions_e.swStartSketchPlane, 0, false, false);
+            if (cut == null)
+            {
+                try { if (sk.ActiveSketch != null) sk.InsertSketch(true); } catch { }
+                throw new InvalidOperationException("SOLIDWORKS couldn't cut the tube's holes.");
+            }
+        }
+
         /// <summary>
         /// A closed timing belt (smooth band, no teeth) round pulleys of pitch radius r1 at the origin and r2 at (c, 0),
         /// all in metres. Made at the real centre distance so it mates without fighting; the name says the stock belt.
@@ -399,10 +514,13 @@ namespace BtrLibrary
         }
 
         /// <summary>The first reference plane in the tree is Front in every template, whatever the language.</summary>
-        private static IFeature FrontPlane(IModelDoc2 doc)
+        private static IFeature FrontPlane(IModelDoc2 doc) => RefPlane(doc, 0);
+
+        /// <summary>The n-th reference plane in the tree: Front, Top, Right in every template, whatever the language.</summary>
+        private static IFeature RefPlane(IModelDoc2 doc, int n)
         {
             for (var f = doc.FirstFeature() as IFeature; f != null; f = f.GetNextFeature() as IFeature)
-                if (f.GetTypeName2() == "RefPlane") return f;
+                if (f.GetTypeName2() == "RefPlane" && n-- == 0) return f;
             return null;
         }
     }

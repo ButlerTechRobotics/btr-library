@@ -6,7 +6,7 @@ using SolidWorks.Interop.swconst;
 namespace BtrLibrary
 {
     /// <summary>
-    /// A and Shift+A in the graphics area of an assembly, like FRCShaper. A thread keyboard hook on SOLIDWORKS' own UI
+    /// A (assemblies and parts) and Shift+A (assemblies) in the graphics area, like FRCShaper. A thread keyboard hook on SOLIDWORKS' own UI
     /// thread (the add-in is loaded on it), so it only ever sees SOLIDWORKS' keys, and only acts when the graphics
     /// view has focus: never while typing in a box, a dialog or the FeatureManager tree.
     /// </summary>
@@ -47,9 +47,12 @@ namespace BtrLibrary
                 long lp = lParam.ToInt64();
                 bool down = (lp & 0x80000000L) == 0, repeat = (lp & 0x40000000L) != 0;
                 if (code == HC_ACTION && down && !repeat && wParam.ToInt32() == VK_A && Settings.Hotkeys
-                    && !Pressed(VK_CONTROL) && !Pressed(VK_MENU) && GraphicsHasFocus())
+                    && !Pressed(VK_CONTROL) && !Pressed(VK_MENU) && GraphicsHasFocus(out bool assembly))
                 {
-                    var act = Pressed(VK_SHIFT) ? AutoAssemble : Search;
+                    // A in a part opens the tools (Lighten); Shift+A is assembly-only.
+                    bool shift = Pressed(VK_SHIFT);
+                    if (shift && !assembly) return CallNextHookEx(_hook, code, wParam, lParam);
+                    var act = shift ? AutoAssemble : Search;
                     if (act != null) { _post(act); return (IntPtr)1; }   // swallow the key
                 }
             }
@@ -59,9 +62,13 @@ namespace BtrLibrary
 
         private static bool Pressed(int vk) => (GetKeyState(vk) & 0x8000) != 0;
 
-        private bool GraphicsHasFocus()
+        private bool GraphicsHasFocus(out bool assembly)
         {
-            if (!(_app.ActiveDoc is IModelDoc2 doc) || doc.GetType() != (int)swDocumentTypes_e.swDocASSEMBLY) return false;
+            assembly = false;
+            if (!(_app.ActiveDoc is IModelDoc2 doc)) return false;
+            int type = doc.GetType();
+            assembly = type == (int)swDocumentTypes_e.swDocASSEMBLY;
+            if (!assembly && type != (int)swDocumentTypes_e.swDocPART) return false;
             if (doc.SketchManager?.ActiveSketch != null) return false;       // sketching: leave keys alone
             if (!(doc.ActiveView is IModelView view)) return false;
             var h = new IntPtr(view.GetViewHWndx64());
