@@ -98,6 +98,17 @@ namespace BtrLibrary
                     if (comp == null) break;
                     list.Add(comp);
                 }
+                // AddComponent5 ignores the configuration name when the part is already loaded in another configuration:
+                // every McMaster screw of one size came in at the last length made (2026-12-15, Bolt Test). Set it here.
+                bool changed = false;
+                if (!string.IsNullOrEmpty(config))
+                    foreach (var comp in list)
+                        if (!string.Equals(comp.ReferencedConfiguration, config, StringComparison.Ordinal))
+                        {
+                            comp.ReferencedConfiguration = config;
+                            changed = true;
+                        }
+                if (changed) target.EditRebuild3();
             }
             finally
             {

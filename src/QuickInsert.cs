@@ -179,6 +179,27 @@ namespace BtrLibrary
                 }
             }
 
+            // One flat face, or one clearance hole: bolt it (and the face's whole hole pattern) through whatever is behind.
+            // Planning looks at every part, so it only happens when the line is picked.
+            if (_sel.Count == 1)
+            {
+                var one = _sel[0];
+                if (one.Flat != null && one.Hex == null)
+                    _context.Add(new Line
+                    {
+                        Context = true, Text = "Bolt the holes in this face",
+                        Sub = "Screws through the lined-up holes behind · locknuts, or into tapped holes · a list to check first",
+                        Run = () => Bolting.Run(_app, _doc, one),
+                    });
+                else if (one.Round != null && one.Round.Concave && ScrewSize.ForHole(one.Round.DiaIn) is ScrewSize hs)
+                    _context.Add(new Line
+                    {
+                        Context = true, Text = $"Bolt this hole ({hs.Name})",
+                        Sub = "Head on the side you clicked · through the lined-up holes · locknut, or into a tapped hole",
+                        Run = () => Bolting.Run(_app, _doc, one),
+                    });
+            }
+
             // Head hole(s) + far hole/face: screw, nut, spacer.
             if (_sel.Count >= 2)
             {

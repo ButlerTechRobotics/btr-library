@@ -379,7 +379,7 @@ namespace BtrLibrary
 
         /// <summary>Is this round (a bearing pilot, screw shank, motor boss...) sitting in that hole: same axis, and its
         /// length overlaps the hole's length?</summary>
-        private static bool Fills(Round r, Round hole)
+        internal static bool Fills(Round r, Round hole)
         {
             if (!r.Parallel(hole) || hole.AxisDistance(r.O) > 0.001 || r.R > hole.R * 1.05) return false;
             var hm = hole.Mid ?? hole.O; var rm = r.Mid ?? r.O;
