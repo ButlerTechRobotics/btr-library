@@ -23,6 +23,7 @@ src/
   Motors.cs           MotorKind table (bolt circles); mount = centre hole + bolt hole; mates motor by finding its ring
   TubeFrame.cs        Box tube along layout sketch lines: card, corners (L/T trims), mates, records
   PlateSketch.cs      Plate from a closed sketch outline: loops → part (fully defined sketch) → placed and held
+  SketchPatterns.cs   Shift+A in a sketch: motor bolt patterns, gear/belt/chain axle pairs at exact C-C (floating, internally defined)
   QuickInsert.cs      A-key popup (search + context lines from the selection) and Search.Norm (1/2 = .5 = 0.500)
   AutoAssembler.cs    Shift+A: scans plate holes → plan card (motors, bearings, hex shafts, screws) → build in one undo
   Gears.cs            20DP gear families by bore (hex/SplineXS/Falcon/8mm key), C-C pair finder, build (hex mates + coplanar)
@@ -301,6 +302,19 @@ Rules learned building it:
 - **Placement:** exactly on the sketch. Fixed for an assembly sketch, lock-mated (swMateLOCK) to the component for a sketch inside a part.
 - **A plate's own sketch is skipped.** It lies exactly on the assembly sketch, and picking it locked a new plate to the old one.
 
+## Sketch patterns and motor flip (added 2026-12-16, verified in SOLIDWORKS)
+
+**Sketch patterns** (SketchPatterns.cs): while editing a 2D sketch, Shift+A (plain A stays SOLIDWORKS' line/arc toggle) or ⋯ › Sketch pattern….
+- **Motor bolt pattern:** Kraken X60 / X44, NEO, NEO Vortex, Falcon 500 (MotorFace table; vendor docs 2026-12-16: X60 2" and X44 1.375" circles, 30° hole grid, 3/4" pilot; Vortex pilot unconfirmed). Pilot hole = pilot + 0.010", #10 holes at 0.196".
+- **Two axles:** gear pair 20DP (C = (N1+N2)/40 + 0–0.0037" extra), belt (HTD5/GT2) or chain (#25/#35). Each axle gets a point, a bearing bore or a motor pattern.
+- **Belts and chains go by the wanted C-C:** the stock belt (5-tooth steps) or whole-link chain whose exact C is nearest, and that clears and wraps as Belts/Chains.Options require, is drawn at its exact C. That is dead centre of Shift+A's fit window (−0.005"/+0.020"), so the auto-assembler offers that drive.
+- **Constraints:** the pattern holds its shape but floats as a whole. Hole spacing = radial construction lines + angle dimensions between them (collinear at 180°), sizes and the C-C dimensioned. Nothing ties it to the origin or to horizontal, so the user drags, spins and dimensions it to their plate. Hole-on-circle relations alone came apart when dragged; tying it to the origin and horizontal left nothing to place.
+- Drawn with AddToDB, swInputDimValOnCreate off (restored after), relations by selection + SketchAddConstraints.
+
+**Auto-assembler motor flip** (AutoAssembler.Plan):
+- **The same motor pattern on two plates on one axis is ONE motor** plus wrench access for its screws: those holes are left empty, with a note. Before this, a duplicated gearbox plate planned two Krakens on one axis and every drive option "hit" the other motor.
+- **Double-click a motor on the plan card to flip it:** to the last plate along the axis (when the pattern is on several), else to the other face of its plate. The card closes with Retry and Run plans again, so the drives follow. Flips are kept for the session by MotorKey (assembly path + the axis line, rounded to 0.5 mm).
+
 ## BTR Lighten (added 2026-12-15, verified in SOLIDWORKS on a Test Gearbox plate)
 
 ⋯ › "Lighten selected face…" in a PART (not an assembly): select the plate's flat face first. Lighten.cs follows
@@ -316,5 +330,5 @@ patterns render right. Settings remembered in HKCU `Lighten`. Not done yet: cust
 
 Next for the FRCShaper tools: toothed belts, split 15 mm pulleys, tooth phasing / gear mates, gears from a layout sketch, belts/chain C-C, motor planetaries, config pills in the A popup.
 
-FRC generators (hex shaft, belt/chain C-C calculator; box tube done 2026-12-16), favorites/recents,
+FRC generators (hex shaft; box tube and belt/chain C-C in a sketch done 2026-12-16), favorites/recents,
 more vendors (REV, Thrifty Bot, Swyft, AndyMark, hardware).

@@ -38,6 +38,7 @@ namespace BtrLibrary
         {
             public LibraryItem Item; public MotorMount Mount; public GearAxis Axis;
             public List<Round> Ring;          // the plate's motor screw holes (screw heads end up inside the gearbox)
+            public string Key;                // the motor's axis in this assembly, for Flips
             public double CanR;               // set at build: radius of the motor's body (m)
         }
         private sealed class BearingJob : Job { public LibraryItem Item; public Round Hole; public Flat Face; public IComponent2 Placed; }
@@ -65,6 +66,20 @@ namespace BtrLibrary
         }
         private sealed class ScrewJob : Job { public BoltJob Bolt; }
 
+        /// <summary>Motors the user flipped (double-click on the card), by MotorKey; kept for the session.</summary>
+        private static readonly HashSet<string> Flips = new HashSet<string>();
+
+        /// <summary>The motor's axis line in this assembly (the same for every plate on it), rounded to 0.5 mm.</summary>
+        private static string MotorKey(IModelDoc2 doc, Round c)
+        {
+            var a = c.A;
+            int k = Array.FindIndex(a, x => Math.Abs(x) > 0.3);
+            if (k >= 0 && a[k] < 0) a = V.Neg(a);
+            var foot = V.Sub(c.O, V.Mul(a, V.Dot(c.O, a)));
+            string R(double v) => Math.Round(v / 0.0005).ToString();
+            return $"{doc.GetPathName()}|{R(foot[0])},{R(foot[1])},{R(foot[2])}|{Math.Round(a[0], 2)},{Math.Round(a[1], 2)},{Math.Round(a[2], 2)}";
+        }
+
         public static void Run(ISldWorks app, List<LibraryItem> items, Action<string, bool> status)
         {
             var doc = app.ActiveDoc as IModelDoc2;
@@ -83,9 +98,21 @@ namespace BtrLibrary
                 return;
             }
 
-            using (var card = new PlanCard(jobs, notes))
+            // Double-clicking a motor flips it and plans again, so the drive options follow it to its new side.
+            while (true)
             {
-                if (card.ShowDialog(new QuickInsert.SwOwner(app)) != DialogResult.OK) { status("Auto-assemble cancelled.", false); return; }
+                string flip;
+                using (var card = new PlanCard(jobs, notes))
+                {
+                    var r = card.ShowDialog(new QuickInsert.SwOwner(app));
+                    flip = card.FlipKey;
+                    if (r != DialogResult.OK && flip == null) { status("Auto-assemble cancelled.", false); return; }
+                    if (flip == null) break;
+                }
+                if (!Flips.Remove(flip)) Flips.Add(flip);
+                Cursor.Current = Cursors.WaitCursor;
+                try { jobs = Plan(app, doc, items, out notes); }
+                finally { Cursor.Current = old; }
             }
 
             Cursor.Current = Cursors.WaitCursor;
@@ -155,7 +182,8 @@ namespace BtrLibrary
                 holes.Where(x => x != h && !used.Contains(x) && x.Comp != h.Comp && ok(x) && x.Parallel(h) && x.AxisDistance(h.O) < AxisTol)
                      .OrderBy(x => Math.Abs(V.Dot(V.Sub(x.O, h.O), h.A))).FirstOrDefault();
 
-            // 1. Motors: a big hole with 2+ screw holes on a known bolt circle around it.
+            // 1. Motors: a big hole with 2+ screw holes on a known bolt circle around it. Found first, then grouped by axis.
+            var found = new List<(Round c, double circle, List<Round> ring)>();
             foreach (var c in holes.Where(h => h.DiaIn > 0.3 && h.DiaIn < 1.8).OrderByDescending(h => h.R))
             {
                 if (used.Contains(c)) continue;
@@ -165,20 +193,56 @@ namespace BtrLibrary
                                                 && h.Parallel(c) && Math.Abs(h.AxisDistance(c.O) - circle * In / 2) < 0.0006
                                                 && Math.Abs(V.Dot(V.Sub(h.O, c.O), c.A)) < 0.02).ToList();
                     if (ring.Count < 2) continue;
-                    var motor = Motors.Fitting(items, circle).FirstOrDefault();
-                    if (motor == null) { notes.Add($"No library motor for the {circle:0.###}\" mount (Sync to get the motors)."); continue; }
-                    var face = Outer(c);
-                    jobs.Add(new MotorJob
-                    {
-                        Item = motor, Mount = new MotorMount { Center = c, BoltHole = ring[0], Face = face, CircleIn = circle },
-                        Axis = new GearAxis { Center = c, MotorFace = face, O = c.O, A = c.A, Bore = Gears.BoreForMotor(motor), Label = motor.Name,
-                                              Plates = { c.Comp } },
-                        Ring = ring,
-                        Text = $"{motor.Name} ({circle:0.###}\" mount)",
-                    });
+                    found.Add((c, circle, ring));
                     used.Add(c); foreach (var h in ring) used.Add(h);
                     break;
                 }
+            }
+            // The same pattern on two plates on one axis is ONE motor plus wrench access for its screws (2026-12-16: a
+            // duplicated gearbox plate planned two Krakens on one axis, and every pulley then "hit" the other one).
+            // Which plate, and which face, the user picks by double-clicking the motor on the card (flips, by axis).
+            var groups = new List<List<(Round c, double circle, List<Round> ring)>>();
+            foreach (var f in found)
+            {
+                var g = groups.FirstOrDefault(x => x[0].c.Parallel(f.c) && x[0].c.AxisDistance(f.c.O) < 0.0005 && x[0].circle == f.circle);
+                if (g != null) g.Add(f); else groups.Add(new List<(Round, double, List<Round>)> { f });
+            }
+            foreach (var g in groups)
+            {
+                // A fixed order along the axis, so a flip always means the same plate.
+                var refA = g[0].c.A;
+                g.Sort((x, y) => V.Dot(x.c.O, refA).CompareTo(V.Dot(y.c.O, refA)));
+                var (c, circle, ring) = g[0];
+                string key = MotorKey(doc, c);
+                bool flip = Flips.Contains(key);
+                var motor = Motors.Fitting(items, circle).FirstOrDefault();
+                if (motor == null) { notes.Add($"No library motor for the {circle:0.###}\" mount (Sync to get the motors)."); continue; }
+                Flat face;
+                string where;
+                if (g.Count >= 2)
+                {
+                    // Motor on the first or last plate along the axis, on its outside face; the others are wrench access.
+                    var pick = flip ? g[g.Count - 1] : g[0];
+                    (c, circle, ring) = pick;
+                    face = Outer(c);
+                    where = $"on {c.Comp.Name2}";
+                    foreach (var w in g.Where(x => x.c != c))
+                        notes.Add($"The {circle:0.###}\" motor pattern on {w.c.Comp.Name2} is wrench access for {motor.Name}'s screws: left empty.");
+                }
+                else
+                {
+                    var outer = Outer(c);
+                    face = flip ? (c.Ends.FirstOrDefault(e => e != outer) ?? outer) : outer;
+                    where = $"on {c.Comp.Name2}, {(flip ? "inside" : "outside")} face";
+                }
+                jobs.Add(new MotorJob
+                {
+                    Item = motor, Key = key, Mount = new MotorMount { Center = c, BoltHole = ring[0], Face = face, CircleIn = circle },
+                    Axis = new GearAxis { Center = c, MotorFace = face, O = c.O, A = c.A, Bore = Gears.BoreForMotor(motor), Label = motor.Name,
+                                          Plates = { c.Comp } },
+                    Ring = ring,
+                    Text = $"{motor.Name} ({circle:0.###}\" mount) {where}   (double-click to flip side)",
+                });
             }
 
             // 2. Bearings, and a hex shaft between two that line up.
@@ -516,6 +580,8 @@ namespace BtrLibrary
                 public ComboBox Kind, Option;
             }
             private readonly TextBox _target = new TextBox();
+            /// <summary>Set when the user double-clicked a motor: plan again with it flipped.</summary>
+            public string FlipKey;
 
             public PlanCard(List<Job> jobs, List<string> notes)
             {
@@ -529,7 +595,7 @@ namespace BtrLibrary
                 Size = new Size((int)(560 * s), (int)(560 * s));
                 BackColor = p.Panel; ForeColor = p.Ink; Font = BtrFonts.Ui(9.5f);
 
-                var title = new Label { Text = "Check the plan, then Build (Enter). Untick anything you don't want.", Dock = DockStyle.Top, Height = (int)(34 * s), Padding = new Padding((int)(10 * s), (int)(10 * s), 0, 0), ForeColor = p.Ink2 };
+                var title = new Label { Text = "Check the plan, then Build (Enter). Untick anything you don't want. Double-click a motor to put it on the other side.", Dock = DockStyle.Top, Height = (int)(34 * s), Padding = new Padding((int)(10 * s), (int)(10 * s), 0, 0), ForeColor = p.Ink2 };
                 _tree.Dock = DockStyle.Fill;
                 _tree.CheckBoxes = true;
                 _tree.BorderStyle = BorderStyle.None;
@@ -553,6 +619,13 @@ namespace BtrLibrary
                     var n = _tree.Nodes.Add("Notes");
                     foreach (var t in notes.Distinct()) n.Nodes.Add(t);
                 }
+                _tree.NodeMouseDoubleClick += (o, e) =>
+                {
+                    if (!(e.Node.Tag is MotorJob m) || m.Key == null) return;
+                    Apply();
+                    FlipKey = m.Key;
+                    DialogResult = DialogResult.Retry;
+                };
                 _tree.AfterCheck += (o, e) =>
                 {
                     if (e.Action == TreeViewAction.Unknown) return;
