@@ -44,6 +44,7 @@ namespace BtrLibrary
                 {
                     Search = () => pane.QuickSearch(),
                     AutoAssemble = () => pane.AutoAssemble(),
+                    SketchPattern = () => pane.SketchPattern(),
                 };
                 BridgeHost.Attach(_app, _pane);
                 // Load the McMaster hardware catalogue now: it sets ScrewSize's head/nut/spacer sizes, which the

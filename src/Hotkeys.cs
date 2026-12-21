@@ -29,7 +29,7 @@ namespace BtrLibrary
         private readonly HookProc _proc;      // kept alive for the hook's lifetime
         private readonly IntPtr _hook;
         private readonly Action<Action> _post;
-        public Action Search, AutoAssemble;
+        public Action Search, AutoAssemble, SketchPattern;
 
         /// <param name="post">Runs an action after the hook returns (e.g. Control.BeginInvoke).</param>
         public Hotkeys(ISldWorks app, Action<Action> post)
@@ -47,8 +47,15 @@ namespace BtrLibrary
                 long lp = lParam.ToInt64();
                 bool down = (lp & 0x80000000L) == 0, repeat = (lp & 0x40000000L) != 0;
                 if (code == HC_ACTION && down && !repeat && wParam.ToInt32() == VK_A && Settings.Hotkeys
-                    && !Pressed(VK_CONTROL) && !Pressed(VK_MENU) && GraphicsHasFocus(out bool assembly))
+                    && !Pressed(VK_CONTROL) && !Pressed(VK_MENU) && GraphicsHasFocus(out bool assembly, out bool sketching))
                 {
+                    // In a sketch, plain A is SOLIDWORKS' line/arc toggle: leave it. Shift+A draws a sketch pattern.
+                    if (sketching)
+                    {
+                        if (!Pressed(VK_SHIFT) || SketchPattern == null) return CallNextHookEx(_hook, code, wParam, lParam);
+                        _post(SketchPattern);
+                        return (IntPtr)1;
+                    }
                     // A in a part opens the tools (Lighten); Shift+A is assembly-only.
                     bool shift = Pressed(VK_SHIFT);
                     if (shift && !assembly) return CallNextHookEx(_hook, code, wParam, lParam);
@@ -62,14 +69,14 @@ namespace BtrLibrary
 
         private static bool Pressed(int vk) => (GetKeyState(vk) & 0x8000) != 0;
 
-        private bool GraphicsHasFocus(out bool assembly)
+        private bool GraphicsHasFocus(out bool assembly, out bool sketching)
         {
-            assembly = false;
+            assembly = false; sketching = false;
             if (!(_app.ActiveDoc is IModelDoc2 doc)) return false;
             int type = doc.GetType();
             assembly = type == (int)swDocumentTypes_e.swDocASSEMBLY;
             if (!assembly && type != (int)swDocumentTypes_e.swDocPART) return false;
-            if (doc.SketchManager?.ActiveSketch != null) return false;       // sketching: leave keys alone
+            sketching = doc.SketchManager?.ActiveSketch != null;
             if (!(doc.ActiveView is IModelView view)) return false;
             var h = new IntPtr(view.GetViewHWndx64());
             var f = GetFocus();

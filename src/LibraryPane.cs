@@ -137,6 +137,7 @@ namespace BtrLibrary
             _menu.Items.Add("Part search…   (A)", null, (s, e) => QuickSearch());
             _menu.Items.Add("Auto-assemble…   (Shift+A)", null, (s, e) => AutoAssemble());
             _menu.Items.Add("Lighten selected face…", null, (s, e) => LightenFace());
+            _menu.Items.Add("Sketch pattern… (Shift+A in a sketch)", null, (s, e) => SketchPattern());
             _menu.Items.Add("Show mate log", null, (s, e) =>
             {
                 if (System.IO.File.Exists(MateLog.PathName)) System.Diagnostics.Process.Start("notepad.exe", "\"" + MateLog.PathName + "\"");
@@ -818,6 +819,9 @@ namespace BtrLibrary
 
         /// <summary>BTR Lighten: pockets and ribs cut into the selected flat face of a part.</summary>
         public void LightenFace() => Run(() => LightenSw.Run(_app, Report));
+
+        /// <summary>Motor bolt pattern or gear/belt/chain centre distance, drawn into the open sketch.</summary>
+        public void SketchPattern() => Run(() => SketchPatterns.Open(_app, Report));
 
         private void Report(string text, bool bad)
         {

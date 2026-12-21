@@ -38,6 +38,9 @@ namespace BtrLibrary
         {
             public LibraryItem Item; public MotorMount Mount; public GearAxis Axis;
             public List<Round> Ring;          // the plate's motor screw holes (screw heads end up inside the gearbox)
+            public string Key;                // the motor's axis in this assembly, for Flips
+            public List<BoltJob> Bolts = new List<BoltJob>();   // screws into the motor, planned once it's placed
+            public IComponent2 Placed;
             public double CanR;               // set at build: radius of the motor's body (m)
         }
         private sealed class BearingJob : Job { public LibraryItem Item; public Round Hole; public Flat Face; public IComponent2 Placed; }
@@ -47,6 +50,7 @@ namespace BtrLibrary
         {
             public string Text;
             public double Ratio;
+            public bool SameWay;               // belt/chain: both wheels turn the same way (gear mate reversed)
             public Func<List<IComponent2>, string> Build;
         }
         private sealed class DriveKind
@@ -64,6 +68,20 @@ namespace BtrLibrary
             public DriveOption Picked => Kinds.Count == 0 ? null : Kinds[Kind].Options[Math.Max(0, Math.Min(Choice, Kinds[Kind].Options.Count - 1))];
         }
         private sealed class ScrewJob : Job { public BoltJob Bolt; }
+
+        /// <summary>Motors the user flipped (double-click on the card), by MotorKey; kept for the session.</summary>
+        private static readonly HashSet<string> Flips = new HashSet<string>();
+
+        /// <summary>The motor's axis line in this assembly (the same for every plate on it), rounded to 0.5 mm.</summary>
+        private static string MotorKey(IModelDoc2 doc, Round c)
+        {
+            var a = c.A;
+            int k = Array.FindIndex(a, x => Math.Abs(x) > 0.3);
+            if (k >= 0 && a[k] < 0) a = V.Neg(a);
+            var foot = V.Sub(c.O, V.Mul(a, V.Dot(c.O, a)));
+            string R(double v) => Math.Round(v / 0.0005).ToString();
+            return $"{doc.GetPathName()}|{R(foot[0])},{R(foot[1])},{R(foot[2])}|{Math.Round(a[0], 2)},{Math.Round(a[1], 2)},{Math.Round(a[2], 2)}";
+        }
 
         public static void Run(ISldWorks app, List<LibraryItem> items, Action<string, bool> status)
         {
@@ -83,9 +101,21 @@ namespace BtrLibrary
                 return;
             }
 
-            using (var card = new PlanCard(jobs, notes))
+            // Double-clicking a motor flips it and plans again, so the drive options follow it to its new side.
+            while (true)
             {
-                if (card.ShowDialog(new QuickInsert.SwOwner(app)) != DialogResult.OK) { status("Auto-assemble cancelled.", false); return; }
+                string flip;
+                using (var card = new PlanCard(jobs, notes))
+                {
+                    var r = card.ShowDialog(new QuickInsert.SwOwner(app));
+                    flip = card.FlipKey;
+                    if (r != DialogResult.OK && flip == null) { status("Auto-assemble cancelled.", false); return; }
+                    if (flip == null) break;
+                }
+                if (!Flips.Remove(flip)) Flips.Add(flip);
+                Cursor.Current = Cursors.WaitCursor;
+                try { jobs = Plan(app, doc, items, out notes); }
+                finally { Cursor.Current = old; }
             }
 
             Cursor.Current = Cursors.WaitCursor;
@@ -118,7 +148,7 @@ namespace BtrLibrary
                 }
                 if (!(c.GetModelDoc2() is IPartDoc)) continue;
                 var g = Geo.Collect(app, c);
-                foreach (var r in g.Rounds.Where(r => r.Concave && r.Ends.Count > 0))
+                foreach (var r in Geo.WholeHoles(g.Rounds.Where(r => r.Concave && r.Ends.Count > 0)))
                 {
                     holes.Add(r);
                     if (r.Mid != null) { centroid = V.Add(centroid, r.Mid); nc++; }
@@ -155,7 +185,8 @@ namespace BtrLibrary
                 holes.Where(x => x != h && !used.Contains(x) && x.Comp != h.Comp && ok(x) && x.Parallel(h) && x.AxisDistance(h.O) < AxisTol)
                      .OrderBy(x => Math.Abs(V.Dot(V.Sub(x.O, h.O), h.A))).FirstOrDefault();
 
-            // 1. Motors: a big hole with 2+ screw holes on a known bolt circle around it.
+            // 1. Motors: a big hole with 2+ screw holes on a known bolt circle around it. Found first, then grouped by axis.
+            var found = new List<(Round c, double circle, List<Round> ring)>();
             foreach (var c in holes.Where(h => h.DiaIn > 0.3 && h.DiaIn < 1.8).OrderByDescending(h => h.R))
             {
                 if (used.Contains(c)) continue;
@@ -165,20 +196,56 @@ namespace BtrLibrary
                                                 && h.Parallel(c) && Math.Abs(h.AxisDistance(c.O) - circle * In / 2) < 0.0006
                                                 && Math.Abs(V.Dot(V.Sub(h.O, c.O), c.A)) < 0.02).ToList();
                     if (ring.Count < 2) continue;
-                    var motor = Motors.Fitting(items, circle).FirstOrDefault();
-                    if (motor == null) { notes.Add($"No library motor for the {circle:0.###}\" mount (Sync to get the motors)."); continue; }
-                    var face = Outer(c);
-                    jobs.Add(new MotorJob
-                    {
-                        Item = motor, Mount = new MotorMount { Center = c, BoltHole = ring[0], Face = face, CircleIn = circle },
-                        Axis = new GearAxis { Center = c, MotorFace = face, O = c.O, A = c.A, Bore = Gears.BoreForMotor(motor), Label = motor.Name,
-                                              Plates = { c.Comp } },
-                        Ring = ring,
-                        Text = $"{motor.Name} ({circle:0.###}\" mount)",
-                    });
+                    found.Add((c, circle, ring));
                     used.Add(c); foreach (var h in ring) used.Add(h);
                     break;
                 }
+            }
+            // The same pattern on two plates on one axis is ONE motor plus wrench access for its screws (2026-12-16: a
+            // duplicated gearbox plate planned two Krakens on one axis, and every pulley then "hit" the other one).
+            // Which plate, and which face, the user picks by double-clicking the motor on the card (flips, by axis).
+            var groups = new List<List<(Round c, double circle, List<Round> ring)>>();
+            foreach (var f in found)
+            {
+                var g = groups.FirstOrDefault(x => x[0].c.Parallel(f.c) && x[0].c.AxisDistance(f.c.O) < 0.0005 && x[0].circle == f.circle);
+                if (g != null) g.Add(f); else groups.Add(new List<(Round, double, List<Round>)> { f });
+            }
+            foreach (var g in groups)
+            {
+                // A fixed order along the axis, so a flip always means the same plate.
+                var refA = g[0].c.A;
+                g.Sort((x, y) => V.Dot(x.c.O, refA).CompareTo(V.Dot(y.c.O, refA)));
+                var (c, circle, ring) = g[0];
+                string key = MotorKey(doc, c);
+                bool flip = Flips.Contains(key);
+                var motor = Motors.Fitting(items, circle).FirstOrDefault();
+                if (motor == null) { notes.Add($"No library motor for the {circle:0.###}\" mount (Sync to get the motors)."); continue; }
+                Flat face;
+                string where;
+                if (g.Count >= 2)
+                {
+                    // Motor on the first or last plate along the axis, on its outside face; the others are wrench access.
+                    var pick = flip ? g[g.Count - 1] : g[0];
+                    (c, circle, ring) = pick;
+                    face = Outer(c);
+                    where = $"on {c.Comp.Name2}";
+                    foreach (var w in g.Where(x => x.c != c))
+                        notes.Add($"The {circle:0.###}\" motor pattern on {w.c.Comp.Name2} is wrench access for {motor.Name}'s screws: left empty.");
+                }
+                else
+                {
+                    var outer = Outer(c);
+                    face = flip ? (c.Ends.FirstOrDefault(e => e != outer) ?? outer) : outer;
+                    where = $"on {c.Comp.Name2}, {(flip ? "inside" : "outside")} face";
+                }
+                jobs.Add(new MotorJob
+                {
+                    Item = motor, Key = key, Mount = new MotorMount { Center = c, BoltHole = ring[0], Face = face, CircleIn = circle },
+                    Axis = new GearAxis { Center = c, MotorFace = face, O = c.O, A = c.A, Bore = Gears.BoreForMotor(motor), Label = motor.Name,
+                                          Plates = { c.Comp } },
+                    Ring = ring,
+                    Text = $"{motor.Name} ({circle:0.###}\" mount) {where}   (double-click to flip side)",
+                });
             }
 
             // 2. Bearings, and a hex shaft between two that line up.
@@ -204,8 +271,8 @@ namespace BtrLibrary
                 jobs.Add(new ShaftJob
                 {
                     A = a, B = b, LengthIn = len, EndFace = a.Face,
-                    Axis = new GearAxis { O = a.Hole.O, A = a.Hole.A, Bore = Bore.Hex, Plates = { a.Hole.Comp, b.Hole.Comp } },
-                    Text = $"1/2\" hex shaft, {Hardware.Fmt(len).Replace("in", "\"")} long",
+                    Axis = new GearAxis { O = a.Hole.O, A = a.Hole.A, Bore = Bore.Hex, Hole = a.Hole, Plates = { a.Hole.Comp, b.Hole.Comp } },
+                    Text = $"1/2\" hex shaft, {Hardware.Fmt(len).Replace("in", "\"")} between plates + bearing flanges",
                 });
             }
 
@@ -274,6 +341,176 @@ namespace BtrLibrary
             return gap;
         }
 
+        /// <summary>
+        /// Screws for a placed motor: from inside the gearbox (head on the plate face away from the motor) through each
+        /// ring hole into the motor's tapped hole behind it. Bolting.PlanStack picks the stock length (1.5× thread, no
+        /// nut). Before 2026-12-16 the ring holes were reserved for the motor and got nothing.
+        /// </summary>
+        private static void PlanMotorScrews(ISldWorks app, IModelDoc2 doc, IComponent2 motor, MotorJob j)
+        {
+            try
+            {
+                if (j.Ring == null) return;
+                // The motor's tapped holes: small cylinders on its bolt circle. On the Kraken they don't come out Concave
+                // (0 found, 2026-12-17), so they're marked here: on the bolt circle inside a motor they're holes.
+                var c0 = j.Mount.Center; double ringR = j.Mount.CircleIn * In / 2;
+                var tapped = Geo.Collect(app, motor).Rounds.Where(r => r.R >= 0.0015 && r.R <= 0.0035 && r.Parallel(c0)
+                                                                     && Math.Abs(r.AxisDistance(c0.O) - ringR) < 0.0006).ToList();
+                foreach (var r in tapped) r.Concave = true;
+                MateLog.Write($"motor screws: {tapped.Count} tapped hole face(s) on the motor's bolt circle");
+                var stack = j.Ring.Concat(tapped).ToList();
+                int n = 0;
+                foreach (var h in j.Ring)
+                {
+                    var head = h.Ends.FirstOrDefault(e => V.Dot(e.N, j.Mount.Face.N) < -0.99);
+                    if (head == null) continue;
+                    var bolt = Bolting.PlanStack(h, head, stack, out string why);
+                    if (bolt != null) { j.Bolts.Add(bolt); n++; }
+                    else MateLog.Write("motor screw skipped: " + why);
+                }
+                MateLog.Write($"motor screws: {n} of {j.Ring.Count}");
+            }
+            catch (Exception ex) { MateLog.Write("motor screws: " + ex.Message); }
+        }
+
+        /// <summary>
+        /// A gear mate between the two wheels of a drive, so turning one turns the other: ratio = teeth (A:B), reversed
+        /// for belts and chains (same direction) and not for gears (opposite).
+        /// </summary>
+        private static bool LinkWheels(ISldWorks app, IModelDoc2 doc, IComponent2 a, IComponent2 b, DriveOption pick)
+        {
+            try
+            {
+                doc.EditRebuild3();
+                var ra = Geo.MainAxis(Geo.Collect(app, a)); var rb = Geo.MainAxis(Geo.Collect(app, b));
+                if (ra == null || rb == null) { MateLog.Write("link: no round face on a wheel"); return false; }
+                bool ok = Mater.Gear(doc, ra.Ctx, rb.Ctx, 1.0, pick.Ratio, pick.SameWay);
+                MateLog.Write($"link: gear mate 1:{pick.Ratio:0.###}{(pick.SameWay ? " reversed" : "")} " + (ok ? "made" : "FAILED"));
+                return ok;
+            }
+            catch (Exception ex) { MateLog.Write("link: " + ex.Message); return false; }
+        }
+
+        /// <summary>
+        /// Turns one gear of a pair so its teeth sit in the other's gaps (they came in overlapping, 2026-12-20). A motor
+        /// pinion turns on its own (it's only concentric); a gear on a hex shaft turns with everything that is on that
+        /// shaft (shaft, bearings, other wheels), so no mate is broken. A shaft already linked to another drive by a
+        /// gear mate is left alone; when both sides are linked, the pair is skipped.
+        /// </summary>
+        private static void PhaseGears(ISldWorks app, IModelDoc2 doc, IComponent2 ga, GearAxis a, IComponent2 gb, GearAxis b,
+                                       List<IComponent2> added, HashSet<GearAxis> linked, HashSet<IComponent2> motors)
+        {
+            try
+            {
+                IComponent2 turn, still; GearAxis axis; List<IComponent2> group;
+                if (a.Center != null) { turn = ga; still = gb; axis = a; group = new List<IComponent2> { ga }; }
+                else if (b.Center != null) { turn = gb; still = ga; axis = b; group = new List<IComponent2> { gb }; }
+                else
+                {
+                    if (!linked.Contains(b)) { turn = gb; still = ga; axis = b; }
+                    else if (!linked.Contains(a)) { turn = ga; still = gb; axis = a; }
+                    else { MateLog.Write("phase: both shafts already linked, gears left as they are"); return; }
+                    group = ShaftGroup(app, added, axis, motors);
+                    if (!group.Contains(turn)) group.Add(turn);
+                }
+
+                doc.EditRebuild3();
+                double need = PhaseError(app, turn, still, out int nt, out int ns, out double[] o, out double[] n);
+                if (double.IsNaN(need)) { MateLog.Write("phase: couldn't find the teeth"); return; }
+                MateLog.Write($"phase: {nt}T against {ns}T, turning {group.Count} part(s) {need * 180 / Math.PI:0.00}°");
+                if (Math.Abs(need) < 0.002) return;
+
+                Turn(app, doc, group, o, n, need);
+                double after = PhaseError(app, turn, still, out _, out _, out _, out _);
+                // A rotation that went the other way leaves twice the error: turn back past the start.
+                if (Math.Abs(after) > 0.004 && Math.Abs(Wrap(after - 2 * need, 2 * Math.PI / nt)) < 0.004)
+                {
+                    Turn(app, doc, group, o, n, -after);
+                    after = PhaseError(app, turn, still, out _, out _, out _, out _);
+                }
+                MateLog.Write($"phase: {(Math.Abs(after) < 0.004 ? "meshed" : "still off")} ({after * 180 / Math.PI:0.00}° left)");
+            }
+            catch (Exception ex) { MateLog.Write("phase: " + ex.Message); }
+        }
+
+        /// <summary>Everything built this run that turns with a hex shaft: its main axis lies on the shaft's line
+        /// (shaft, bearings, gears, pulleys, sprockets). Not motors, belts or chains.</summary>
+        private static List<IComponent2> ShaftGroup(ISldWorks app, List<IComponent2> added, GearAxis axis, HashSet<IComponent2> motors)
+        {
+            var list = new List<IComponent2>();
+            foreach (var c in added.Distinct())
+            {
+                if (motors.Contains(c)) continue;
+                string name = System.IO.Path.GetFileName(c.GetPathName() ?? "");
+                if (name.StartsWith("Belt ", StringComparison.OrdinalIgnoreCase) || name.StartsWith("Chain ", StringComparison.OrdinalIgnoreCase)) continue;
+                var r = Geo.MainAxis(Geo.Collect(app, c));
+                if (r != null && Math.Abs(V.Dot(r.A, axis.A)) > 0.9995 && V.DistToAxis(r.O, axis.O, axis.A) < 0.0002) list.Add(c);
+            }
+            return list;
+        }
+
+        /// <summary>Rotates components rigidly about the line (o, n) by <paramref name="ang"/> radians, then rebuilds.</summary>
+        private static void Turn(ISldWorks app, IModelDoc2 doc, List<IComponent2> group, double[] o, double[] n, double ang)
+        {
+            var mu = (IMathUtility)app.GetMathUtility();
+            var rot = (MathTransform)mu.CreateTransformRotateAxis(mu.CreatePoint(o), mu.CreateVector(n), ang);
+            foreach (var c in group)
+                c.Transform2 = (MathTransform)((MathTransform)c.Transform2).Multiply(rot);
+            doc.EditRebuild3();
+        }
+
+        /// <summary>
+        /// How far <paramref name="turn"/> must rotate about its axis (right-handed about <paramref name="n"/>, rad, within
+        /// ±half a tooth) to mesh with <paramref name="still"/>. Teeth are the tip faces: the coaxial cylinders at the largest
+        /// radius (WCP gears: one per tooth). Meshed = with one gear's tooth pointing at the other gear, the other has a gap
+        /// there; turning one by α turns the other by −α·N1/N2, so the condition holds at every tooth.
+        /// NaN if either gear's teeth can't be found.
+        /// </summary>
+        private static double PhaseError(ISldWorks app, IComponent2 turn, IComponent2 still, out int nt, out int ns, out double[] o, out double[] n)
+        {
+            var tt = Teeth(app, turn, out o, out n); var ts = Teeth(app, still, out var os, out _);
+            nt = tt?.Count ?? 0; ns = ts?.Count ?? 0;
+            if (nt < 6 || ns < 6) return double.NaN;
+            // Frame: u from the still gear's axis to the turning gear's, w = n × u.
+            var ax = n;
+            var d = V.Sub(o, os); d = V.Sub(d, V.Mul(ax, V.Dot(d, ax)));
+            var u = V.Norm(d);
+            double Ang(double[] v, double[] refDir) => Math.Atan2(V.Dot(v, V.Cross(ax, refDir)), V.Dot(v, refDir));
+            double phiS = Ang(ts[0], u);                 // still gear: from its centre toward the turning gear
+            double psiT = Ang(tt[0], V.Neg(u));          // turning gear: from its centre toward the still gear
+            double want = Math.PI / nt - phiS * ns / nt;
+            return Wrap(want - psiT, 2 * Math.PI / nt);
+        }
+
+        /// <summary>Unit directions (perpendicular to the axis) from a gear's centre to each tooth tip, plus its axis.</summary>
+        private static List<double[]> Teeth(ISldWorks app, IComponent2 gear, out double[] o, out double[] n)
+        {
+            o = n = null;
+            var g = Geo.Collect(app, gear);
+            var main = Geo.MainAxis(g);
+            if (main == null) return null;
+            o = main.O; n = main.A;
+            var axO = o; var axN = n;
+            var onAxis = g.Rounds.Where(r => !r.Concave && r.Mid != null && Math.Abs(V.Dot(r.A, axN)) > 0.9999
+                                             && r.AxisDistance(axO) < 0.0001).ToList();
+            if (onAxis.Count == 0) return null;
+            double maxR = onAxis.Max(r => r.R);
+            var list = new List<double[]>();
+            foreach (var r in onAxis.Where(r => r.R > maxR - 0.00005 && r.Sweep < Math.PI))
+            {
+                var v = V.Sub(r.Mid, axO); v = V.Sub(v, V.Mul(axN, V.Dot(v, axN)));
+                if (V.Len(v) > 1e-6) list.Add(V.Norm(v));
+            }
+            return list;
+        }
+
+        /// <summary>x reduced to (−p/2, p/2].</summary>
+        private static double Wrap(double x, double p)
+        {
+            x %= p; if (x > p / 2) x -= p; if (x <= -p / 2) x += p;
+            return x;
+        }
+
         private static void PlanPairs(ISldWorks app, IModelDoc2 doc, List<Job> jobs, List<LibraryItem> items, List<string> notes, List<Round> holes)
         {
             var motors = jobs.OfType<MotorJob>().ToList();
@@ -328,6 +565,7 @@ namespace BtrLibrary
                         {
                             Ratio = r,
                             Text = $"{r:0.00}:1   {o.A.Teeth}T + {o.B.Teeth}T {o.A.Profile} {o.A.WidthMm}mm, {o.BeltTeeth}T belt",
+                            SameWay = true,
                             Build = added => Belts.Build(app, doc, oo, ax, bx, added),
                         });
                     }
@@ -344,6 +582,7 @@ namespace BtrLibrary
                         {
                             Ratio = r,
                             Text = $"{r:0.00}:1   {o.A.Teeth}T + {o.B.Teeth}T {o.A.Size.Name}, {o.Links} links" + (o.Links % 2 == 1 ? " (+ half link)" : ""),
+                            SameWay = true,
                             Build = added => Chains.Build(app, doc, oo, ax, bx, added),
                         });
                     }
@@ -416,8 +655,9 @@ namespace BtrLibrary
                     {
                         var c = Inserter.AddComponents(app, doc, j.Item, "", 1)[0]; added.Add(c);
                         j.Axis.Placed = true;
-                        var err = Motors.Mate(app, doc, c, j.Mount, out j.CanR);
+                        var err = Motors.Mate(app, doc, c, j.Mount, j.Ring, out j.CanR);
                         MateLog.Write($"motor body: {j.CanR * 2 / In:0.00}\" across");
+                        if (err == null) j.Placed = c;
                         return err;
                     });
 
@@ -452,6 +692,23 @@ namespace BtrLibrary
                 foreach (var j in jobs.OfType<ShaftJob>())
                     Try(() =>
                     {
+                        // Length from the placed bearings: outside of one flange to outside of the other (the plan's
+                        // plate-to-plate length came up a flange short at each end, 2026-12-16). The end mates to that face.
+                        var endFace = j.EndFace;
+                        double extra = 0;
+                        foreach (var b in new[] { j.A, j.B })
+                        {
+                            if (b.Placed == null || b.Face == null) continue;
+                            var outer = Geo.Collect(app, b.Placed).Flats.Where(f => V.Dot(f.N, b.Face.N) > 0.999)
+                                           .OrderByDescending(f => V.Dot(V.Sub(f.P, b.Face.P), b.Face.N)).FirstOrDefault();
+                            if (outer == null) continue;
+                            double ext = V.Dot(V.Sub(outer.P, b.Face.P), b.Face.N);
+                            if (ext < 0.0001 || ext > 0.5 * In) continue;      // flange turned inside, or not a flange
+                            extra += ext;
+                            if (b == j.A) endFace = outer;
+                        }
+                        j.LengthIn = Math.Round((j.LengthIn + extra / In) * 1000) / 1000;
+                        MateLog.Write($"shaft: {j.LengthIn:0.###}in ({extra / In:0.###}in of bearing flanges)");
                         var c = Inserter.AddFile(app, doc, Hardware.HexShaft(app, 0.5, j.LengthIn), "", 1)[0]; added.Add(c);
                         var g = Geo.Collect(app, c);
                         j.Axis.ShaftHex = g.Hexes.FirstOrDefault(h => !h.Bore);
@@ -459,7 +716,7 @@ namespace BtrLibrary
                         var bore = g.Rounds.Where(r => r.Concave).OrderBy(r => r.R).FirstOrDefault();
                         if (bore == null || !Mater.Concentric(doc, j.A.Hole.Ctx, bore.Ctx)) return "shaft: concentric mate failed";
                         var end = bore.Ends.FirstOrDefault();
-                        if (end != null) Mater.Coincident(doc, j.EndFace.Ctx, end.Ctx, swMateAlign_e.swMateAlignALIGNED);
+                        if (end != null) Mater.Coincident(doc, endFace.Ctx, end.Ctx, swMateAlign_e.swMateAlignALIGNED);
                         // Turn the bearings' hex bores to match the shaft.
                         var flat = g.Hexes.FirstOrDefault()?.F1;
                         foreach (var b in new[] { j.A, j.B })
@@ -471,21 +728,45 @@ namespace BtrLibrary
                         return null;
                     });
 
+                var linked = new HashSet<GearAxis>();
+                var motorComps = new HashSet<IComponent2>(jobs.OfType<MotorJob>().Where(m => m.Placed != null).Select(m => m.Placed));
                 foreach (var j in jobs.OfType<PairJob>())
                     Try(() =>
                     {
                         var pick = j.Picked;
                         MateLog.Write("step: pair " + j.A.Label + "-" + j.B.Label + ": " + j.Kinds[j.Kind].Name + " " + pick.Text);
                         if (!j.A.Placed || !j.B.Placed) return $"{j.Kinds[j.Kind].Name.ToLowerInvariant()} {j.A.Label}–{j.B.Label}: its shaft or motor wasn't built";
-                        return pick.Build(added);
+                        int before = added.Count;
+                        var r = pick.Build(added);
+                        if (added.Count >= before + 2)
+                        {
+                            // Teeth into gaps first: the gear mate keeps whatever phase the gears have when it's made.
+                            if (!pick.SameWay)
+                                PhaseGears(app, doc, added[before], j.A, added[before + 1], j.B, added, linked, motorComps);
+                            // Turn together: a gear mate between the two wheels at the teeth ratio (2026-12-16).
+                            if (LinkWheels(app, doc, added[before], added[before + 1], pick)) { linked.Add(j.A); linked.Add(j.B); }
+                        }
+                        return r;
                     });
 
                 var bolts = jobs.OfType<ScrewJob>().Select(s => s.Bolt).ToList();
+                // Motor screws last, after a rebuild: planned straight after the motor's mates, the motor hadn't moved
+                // yet and no tapped hole lined up ("no hole lined up behind it", 2026-12-17).
+                var placedMotors = jobs.OfType<MotorJob>().Where(m => m.Placed != null).ToList();
+                if (placedMotors.Count > 0)
+                {
+                    doc.EditRebuild3();
+                    foreach (var m in placedMotors) PlanMotorScrews(app, doc, m.Placed, m);
+                }
+                bolts.AddRange(placedMotors.SelectMany(m => m.Bolts));
                 MateLog.Write("step: bolts: " + bolts.Count);
                 if (bolts.Count > 0) done += Fasteners.Build(app, doc, bolts, added, problems);
             }
             MateLog.Write("step: finish (end undo)");
             Inserter.Finish(doc, added);
+            // One last full rebuild: straight after the build, SOLIDWORKS reported the shaft and its bearings fully
+            // constrained (they wouldn't turn) until something rebuilt the assembly (2026-12-16).
+            try { doc.ForceRebuild3(false); } catch { }
 
             void Try(Func<string> step)
             {
@@ -516,6 +797,8 @@ namespace BtrLibrary
                 public ComboBox Kind, Option;
             }
             private readonly TextBox _target = new TextBox();
+            /// <summary>Set when the user double-clicked a motor: plan again with it flipped.</summary>
+            public string FlipKey;
 
             public PlanCard(List<Job> jobs, List<string> notes)
             {
@@ -529,7 +812,7 @@ namespace BtrLibrary
                 Size = new Size((int)(560 * s), (int)(560 * s));
                 BackColor = p.Panel; ForeColor = p.Ink; Font = BtrFonts.Ui(9.5f);
 
-                var title = new Label { Text = "Check the plan, then Build (Enter). Untick anything you don't want.", Dock = DockStyle.Top, Height = (int)(34 * s), Padding = new Padding((int)(10 * s), (int)(10 * s), 0, 0), ForeColor = p.Ink2 };
+                var title = new Label { Text = "Check the plan, then Build (Enter). Untick anything you don't want. Double-click a motor to put it on the other side.", Dock = DockStyle.Top, Height = (int)(34 * s), Padding = new Padding((int)(10 * s), (int)(10 * s), 0, 0), ForeColor = p.Ink2 };
                 _tree.Dock = DockStyle.Fill;
                 _tree.CheckBoxes = true;
                 _tree.BorderStyle = BorderStyle.None;
@@ -553,6 +836,13 @@ namespace BtrLibrary
                     var n = _tree.Nodes.Add("Notes");
                     foreach (var t in notes.Distinct()) n.Nodes.Add(t);
                 }
+                _tree.NodeMouseDoubleClick += (o, e) =>
+                {
+                    if (!(e.Node.Tag is MotorJob m) || m.Key == null) return;
+                    Apply();
+                    FlipKey = m.Key;
+                    DialogResult = DialogResult.Retry;
+                };
                 _tree.AfterCheck += (o, e) =>
                 {
                     if (e.Action == TreeViewAction.Unknown) return;

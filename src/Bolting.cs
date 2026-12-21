@@ -37,7 +37,7 @@ namespace BtrLibrary
                 CompGeo g;
                 try { g = Geo.Collect(app, c); } catch { continue; }
                 if (hardware) fillers.AddRange(g.Rounds.Where(r => !r.Concave));
-                else holes.AddRange(g.Rounds.Where(r => r.Concave));
+                else holes.AddRange(Geo.WholeHoles(g.Rounds.Where(r => r.Concave)));
             }
             filled = 0;
             var open = new List<Round>();

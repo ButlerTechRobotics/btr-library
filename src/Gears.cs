@@ -23,6 +23,7 @@ namespace BtrLibrary
     {
         public Hex ShaftHex;     // hex shaft: set once the shaft exists
         public Round Center;     // motor: the plate's middle hole
+        public Round Hole;       // shaft: a plate's bearing hole (doesn't turn: belts/chains are centred on it)
         public Flat MotorFace;   // motor: the plate face the motor sits on
         public List<IComponent2> Plates = new List<IComponent2>();   // the plate(s) it goes through
         public double FlangeClear;   // set at build: a bearing flange inside the motor plate, gears must clear it (m)

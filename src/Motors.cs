@@ -87,7 +87,10 @@ namespace BtrLibrary
         public static string Mate(ISldWorks app, IModelDoc2 doc, IComponent2 motor, MotorMount m) => Mate(app, doc, motor, m, out _);
 
         /// <param name="bodyR">radius of the motor's body (biggest round on its axis), m; 0 if unknown.</param>
-        public static string Mate(ISldWorks app, IModelDoc2 doc, IComponent2 motor, MotorMount m, out double bodyR)
+        public static string Mate(ISldWorks app, IModelDoc2 doc, IComponent2 motor, MotorMount m, out double bodyR) =>
+            Mate(app, doc, motor, m, null, out bodyR);
+
+        public static string Mate(ISldWorks app, IModelDoc2 doc, IComponent2 motor, MotorMount m, List<Round> plateRing, out double bodyR)
         {
             bodyR = 0;
             if (m.Face == null) return "no plate face to mount the motor on";
@@ -104,9 +107,52 @@ namespace BtrLibrary
             doc.EditRebuild3();
             Reach(motor, m.Face, out double outside, out double inside);
             MateLog.Write($"motor placed: {outside / In:0.00}\" outside the plate, {inside / In:0.00}\" through it");
-            if (!Mater.Concentric(doc, m.BoltHole.Ctx, plan.Bolt.Ctx))
+            var bolt = BestBolt(app, motor, m, plateRing) ?? plan.Bolt;
+            if (!Mater.Concentric(doc, m.BoltHole.Ctx, bolt.Ctx))
                 return "on, but its bolt holes aren't lined up (turn it by hand)";
             return null;
+        }
+
+        /// <summary>
+        /// Which of the seated motor's bolt holes to line up with the plate's first ring hole, so that as many of the
+        /// plate's ring holes as possible land on a motor hole. A Kraken has 11 holes on a 12-position 30° grid: lining
+        /// up any one left the 4th hole of a 90° pattern on the empty position (no screw there, 2026-12-17).
+        /// </summary>
+        private static Round BestBolt(ISldWorks app, IComponent2 motor, MotorMount m, List<Round> plateRing)
+        {
+            try
+            {
+                if (plateRing == null || plateRing.Count < 2) return null;
+                var c = m.Center; var axis = c.A;
+                double ring = m.CircleIn * In / 2;
+                var u = V.Norm(V.Cross(axis, Math.Abs(axis[0]) < 0.9 ? new double[] { 1, 0, 0 } : new double[] { 0, 1, 0 }));
+                var v = V.Cross(axis, u);
+                double Ang(double[] p) { var w = V.Sub(p, c.O); return Math.Atan2(V.Dot(w, v), V.Dot(w, u)); }
+                double Wrap(double t) { while (t > Math.PI) t -= 2 * Math.PI; while (t <= -Math.PI) t += 2 * Math.PI; return t; }
+
+                // The motor's holes where it sits now (it was mated and rebuilt just before this).
+                // By size, as Plan does: the Kraken's tapped holes don't come out Concave (0 found, 2026-12-17).
+                var mine = Geo.Collect(app, motor).Rounds.Where(r => r.R >= 0.0015 && r.R <= 0.0035 && r.Parallel(c)
+                                                                   && Math.Abs(r.AxisDistance(c.O) - ring) < 0.0006).ToList();
+                var holes = new List<Tuple<Round, double>>();
+                foreach (var r in mine)
+                {
+                    double a = Ang(r.O);
+                    if (!holes.Any(h => Math.Abs(Wrap(h.Item2 - a)) < 0.01)) holes.Add(Tuple.Create(r, a));
+                }
+                var plate = plateRing.Select(h => Ang(h.O)).ToList();
+                double first = Ang(m.BoltHole.O);
+                Round best = null; int bestHit = -1;
+                foreach (var h in holes)
+                {
+                    double turn = Wrap(first - h.Item2);
+                    int hit = plate.Count(p => holes.Any(x => Math.Abs(Wrap(x.Item2 + turn - p)) < 0.01));
+                    if (hit > bestHit) { bestHit = hit; best = h.Item1; }
+                }
+                MateLog.Write($"motor: {holes.Count} bolt holes; best turn lines up {bestHit} of {plate.Count} plate holes");
+                return best;
+            }
+            catch (Exception ex) { MateLog.Write("motor: bolt choice " + ex.Message); return null; }
         }
 
         internal sealed class MountPlan
