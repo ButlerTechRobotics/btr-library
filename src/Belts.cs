@@ -144,9 +144,24 @@ namespace BtrLibrary
             }) ?? err;
         }
 
-        /// <summary>A pulley's groove: the two flange faces that look at each other, a belt width (+ up to 4 mm) apart.</summary>
-        internal static Tuple<Flat, Flat> Groove(CompGeo g, double[] axis, double widthM) =>
-            Gears.FacePair(g, axis, widthM + 0.0015, 0.0025, facingIn: true);
+        /// <summary>A pulley's groove: the two flange faces that look at each other, at least a belt width apart.
+        /// The narrowest pair the belt fits between, up to 8 mm wider: WCP's 16T GT2 SplineXS pulley (WCP-1178) has a
+        /// 15 mm groove for a 9 mm belt, the 36T hex one (WCP-0663) 10.7 mm. The old ±2.5 mm window missed the 16T, so the
+        /// driven pulley wasn't lined up and the belt wasn't seated (2026-12-16).</summary>
+        internal static Tuple<Flat, Flat> Groove(CompGeo g, double[] axis, double widthM)
+        {
+            var lo = g.Flats.Where(f => V.Dot(f.N, axis) > 0.999).ToList();
+            var hi = g.Flats.Where(f => V.Dot(f.N, axis) < -0.999).ToList();
+            Tuple<Flat, Flat> best = null; double bestS = double.MaxValue;
+            foreach (var f1 in lo)
+                foreach (var f2 in hi)
+                {
+                    double s = V.Dot(V.Sub(f2.P, f1.P), axis);
+                    if (s < widthM - 0.0001 || s > widthM + 0.008) continue;
+                    if (s < bestS) { bestS = s; best = Tuple.Create(f1, f2); }
+                }
+            return best;
+        }
 
         /// <summary>
         /// Shared by belts and chains: the loop's inner arcs concentric with each axis (smaller arc on the smaller
@@ -171,11 +186,13 @@ namespace BtrLibrary
             return seat(Geo.Collect(app, loop), wheel);
         }
 
-        /// <summary>A round face on the axis to centre the belt on: the mount's middle hole, or the pulley's flange.</summary>
+        /// <summary>A round face on the axis to centre the belt on: the motor plate's middle hole, a shaft's bearing hole, else the wheel.</summary>
         private static object Hub(CompGeo g, GearAxis ax)
         {
+            // Something on the axis that doesn't turn: the loop is a rigid part held by both arcs, so centring it on a
+            // wheel's face locked that wheel (the hex shaft wouldn't turn, 2026-12-16). Plate holes don't spin.
             if (ax.Center != null) return ax.Center.Ctx;
-            // A round face on the wheel's own axis (a flange, hub or top lands).
+            if (ax.Hole != null) return ax.Hole.Ctx;
             return Geo.MainAxis(g)?.Ctx;
         }
     }

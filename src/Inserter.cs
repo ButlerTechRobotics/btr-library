@@ -73,17 +73,22 @@ namespace BtrLibrary
             var assy = (IAssemblyDoc)target;
             int docType = DocTypeFromPath(path);
 
-            bool wasOpen = app.GetOpenDocumentByName(path) != null;
+            // Opened writable, not read-only: mating to a part (imported STEP geometry especially) marks it changed, and
+            // saving the assembly then showed a Save As dialog for every read-only library part (2026-12-17).
+            // A file that is read-only on disk still opens read-only.
+            var open = app.GetOpenDocumentByName(path) as IModelDoc2;
+            bool wasOpen = open != null;
             int err = 0, warn = 0;
-            IModelDoc2 doc;
-            using (Hidden(app))
-            {
-                doc = app.OpenDoc6(path, docType,
-                    (int)(swOpenDocOptions_e.swOpenDocOptions_Silent | swOpenDocOptions_e.swOpenDocOptions_ReadOnly),
-                    config ?? "", ref err, ref warn) as IModelDoc2;
-            }
+            IModelDoc2 doc = open;
+            if (doc == null)
+                using (Hidden(app))
+                {
+                    doc = app.OpenDoc6(path, docType, (int)swOpenDocOptions_e.swOpenDocOptions_Silent,
+                        config ?? "", ref err, ref warn) as IModelDoc2;
+                }
             if (doc == null)
                 throw new InvalidOperationException($"SOLIDWORKS couldn't open {Path.GetFileName(path)} (error {err}).");
+            MakeWritable(doc, path);
 
             EnsureActive(app, targetTitle);
             var list = new List<IComponent2>();
@@ -117,6 +122,21 @@ namespace BtrLibrary
             if (list.Count == 0)
                 throw new InvalidOperationException($"SOLIDWORKS couldn't add {Path.GetFileNameWithoutExtension(path)} to the assembly.");
             return list;
+        }
+
+        /// <summary>
+        /// A library part loaded read-only (by an older insert or a preview) is made writable, so saving the assembly
+        /// saves it quietly instead of asking for Save As. Left alone when the file itself is read-only on disk.
+        /// </summary>
+        internal static void MakeWritable(IModelDoc2 doc, string path)
+        {
+            try
+            {
+                if (!doc.IsOpenedReadOnly()) return;
+                if ((File.GetAttributes(path) & FileAttributes.ReadOnly) != 0) return;
+                doc.SetReadOnlyState(false);
+            }
+            catch { }
         }
 
         /// <summary>Rebuild, redraw and leave the last new component selected.</summary>

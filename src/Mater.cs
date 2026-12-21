@@ -131,6 +131,30 @@ namespace BtrLibrary
 
         // ---------------------------------------------------------------- mate primitives
 
+        /// <summary>
+        /// A gear mate (turning a turns b): ratio a:b as <paramref name="num"/>:<paramref name="den"/> (diameters or
+        /// teeth), <paramref name="reverse"/> for wheels that turn the same way (belt, chain).
+        /// </summary>
+        public static bool Gear(IModelDoc2 doc, object a, object b, double num, double den, bool reverse)
+        {
+            if (a == null || b == null) return false;
+            try
+            {
+                doc.ClearSelection2(true);
+                var sm = (ISelectionMgr)doc.SelectionManager;
+                var sd = sm.CreateSelectData(); sd.Mark = 1;
+                bool s1 = a is IEntity ea && ea.Select4(true, sd);
+                bool s2 = b is IEntity eb && eb.Select4(true, sd);
+                if (!s1 || !s2) { MateLog.Write("gear: couldn't select the wheels"); return false; }
+                var mate = ((IAssemblyDoc)doc).AddMate5((int)swMateType_e.swMateGEAR, (int)swMateAlign_e.swMateAlignALIGNED, reverse,
+                                                        0, 0, 0, num, den, 0, 0, 0, false, false, 0, out int err);
+                doc.ClearSelection2(true);
+                if (mate == null) MateLog.Write("gear: AddMate5 error " + err);
+                return mate != null;
+            }
+            catch (Exception ex) { MateLog.Write("gear: " + ex.Message); return false; }
+        }
+
         public static bool Concentric(IModelDoc2 doc, object a, object b, bool lockRotation = false) =>
             Make(doc, swMateType_e.swMateCONCENTRIC, a, b, swMateAlign_e.swMateAlignCLOSEST, lockRotation);
 

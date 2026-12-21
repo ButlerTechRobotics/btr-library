@@ -315,6 +315,39 @@ Rules learned building it:
 - **The same motor pattern on two plates on one axis is ONE motor** plus wrench access for its screws: those holes are left empty, with a note. Before this, a duplicated gearbox plate planned two Krakens on one axis and every drive option "hit" the other motor.
 - **Double-click a motor on the plan card to flip it:** to the last plate along the axis (when the pattern is on several), else to the other face of its plate. The card closes with Retry and Run plans again, so the drives follow. Flips are kept for the session by MotorKey (assembly path + the axis line, rounded to 0.5 mm).
 
+## Drive build fixes (2026-12-17 to 12-20, verified in SOLIDWORKS on the Kraken belt/gear test gearbox)
+
+- **Pulley groove** (Belts.Groove): the narrowest facing-in flange pair with a gap from belt width −0.1 mm to +8 mm.
+  WCP-1178 16T GT2 SplineXS has a 15 mm groove (WCP-0663 36T: 10.7 mm), so the old +4 mm limit found none and the
+  pulley and belt landed outside the plate.
+- **Belt/chain loops are centred on the plate holes, never on a turning wheel** (Belts.Hub: the motor hole, then the
+  shaft's bearing hole, then Geo.MainAxis). A concentric mate from the rigid loop to the 36T pulley's flange locked
+  the pulley, its hex shaft and its bearings: nothing on that shaft would turn.
+- **Hex shaft length includes the bearing flanges:** each placed bearing's outermost flat is measured at build time,
+  and the shaft end is mated to bearing A's outer flat. Without the flanges it was a little short at both ends.
+- **One last ForceRebuild3** after Inserter.Finish. Straight after the build, SOLIDWORKS reported the shaft and its
+  bearings fully constrained until something rebuilt the assembly.
+- **Wheels are linked by gear mates** (LinkWheels, Mater.Gear = AddMate5 swMateGEAR on the two main-axis rounds),
+  1:ratio, reversed for belts and chains. Turning one wheel turns the other.
+- **Gear teeth are phased before the gear mate** (PhaseGears). WCP gears have one cylinder tip face per tooth at
+  the largest radius, so tooth directions come from those faces' Mid.
+  - Meshed = with one gear's tooth pointing at the other gear, the other has a gap there; the other gear turns by
+    −α·N1/N2.
+  - A motor pinion turns alone (concentric only). On two shafts, the shaft group turns: everything built this run
+    whose main axis is on that line, except motors, belts and chains. That rotation is rigid, so no mate breaks.
+  - A shaft already linked by a gear mate is left alone. The rotation is Transform2 × CreateTransformRotateAxis, and
+    the result is checked (a wrong-sign turn is undone).
+- **Screws into the motor** (PlanMotorScrews, after a rebuild once the motor has moved):
+  - The Kraken STEP's #10-32 holes are 0.159" cylinders that are NOT Concave in Geo. They are found by size (R 1.5–3.5 mm)
+    on the motor's bolt circle and marked Concave, so Bolting.PlanStack and Fasteners.IsTapFor accept them.
+  - Motors.BestBolt turns the motor to the hole position that lines up the most plate ring holes. The X60's 12-position
+    grid has an empty spot, and the 4th screw landed on it.
+- **Partial cylinders aren't holes** (Geo.WholeHoles, Round.Sweep from GetUVBounds). Lighten pocket fillets were read as
+  holes: 8 motors and 180 #4-40 screws. A face counts as a hole only if it goes ≥ 2π−0.1 round, alone or with its
+  same-axis, same-radius neighbours on that component. On the test plates: 232 round faces → 6 holes.
+- **Library parts open writable** (Inserter.AddFile + MakeWritable). Opened read-only, mating marked them changed and
+  every assembly save asked for Save As on each. A file read-only on disk still opens read-only.
+
 ## BTR Lighten (added 2026-12-15, verified in SOLIDWORKS on a Test Gearbox plate)
 
 ⋯ › "Lighten selected face…" in a PART (not an assembly): select the plate's flat face first. Lighten.cs follows
@@ -328,7 +361,7 @@ patterns render right. Settings remembered in HKCU `Lighten`. Not done yet: cust
 
 ## Ideas queued
 
-Next for the FRCShaper tools: toothed belts, split 15 mm pulleys, tooth phasing / gear mates, gears from a layout sketch, belts/chain C-C, motor planetaries, config pills in the A popup.
+Next for the FRCShaper tools: toothed belts, split 15 mm pulleys, gears from a layout sketch, motor planetaries, config pills in the A popup.
 
 FRC generators (hex shaft; box tube and belt/chain C-C in a sketch done 2026-12-16), favorites/recents,
 more vendors (REV, Thrifty Bot, Swyft, AndyMark, hardware).

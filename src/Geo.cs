@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using SolidWorks.Interop.sldworks;
 using SolidWorks.Interop.swconst;
 
@@ -33,6 +34,7 @@ namespace BtrLibrary
         public double R;
         public bool Concave;
         public double[] Mid;           // middle of the face (for "which side is the material on")
+        public double Sweep = 2 * Math.PI;   // how far round the face goes (rad): a pocket's corner fillet is ~90°
         public List<Flat> Ends = new List<Flat>();   // flat faces at its ends, square to the axis
 
         public double DiaIn => R * 2 / 0.0254;
@@ -237,6 +239,24 @@ namespace BtrLibrary
             };
         }
 
+        /// <summary>
+        /// Only real holes: concave faces whose sweep, added up over the faces of the same part on the same axis and
+        /// radius (SOLIDWORKS often splits a hole into two halves), goes all the way round. Lighten's pocket fillets
+        /// and slot ends are partial cylinders; counted as holes they made 8 "motors" and 180 "#4-40 screws" out of
+        /// one isogrid plate (2026-12-17).
+        /// </summary>
+        public static List<Round> WholeHoles(IEnumerable<Round> rounds)
+        {
+            var list = rounds.ToList();
+            return list.Where(r =>
+            {
+                if (r.Sweep >= 2 * Math.PI - 0.1) return true;
+                double total = list.Where(x => x.Comp == r.Comp && Math.Abs(x.R - r.R) < 1e-5 && x.Parallel(r) && x.AxisDistance(r.O) < 1e-5)
+                                   .Sum(x => x.Sweep);
+                return total >= 2 * Math.PI - 0.1;
+            }).ToList();
+        }
+
         public static Round MakeRound(ISldWorks app, IFace2 f, Space s, IComponent2 comp, Func<IFace2, object> ctx)
         {
             var p = (double[])((ISurface)f.GetSurface()).CylinderParams;
@@ -250,6 +270,19 @@ namespace BtrLibrary
             };
             if (f.GetBox() is double[] b && b.Length >= 6)
                 r.Mid = s.Point(new[] { (b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2 });
+
+            // Angle the face covers: its UV range in the angle direction (the one within 2π; the larger of the two if
+            // both are, since lengths here are metres).
+            try
+            {
+                if (f.GetUVBounds() is double[] uv && uv.Length >= 4)
+                {
+                    double du = Math.Abs(uv[1] - uv[0]), dv = Math.Abs(uv[3] - uv[2]);
+                    bool uOk = du <= 2 * Math.PI + 1e-6, vOk = dv <= 2 * Math.PI + 1e-6;
+                    r.Sweep = uOk && vOk ? Math.Max(du, dv) : uOk ? du : vOk ? dv : 2 * Math.PI;
+                }
+            }
+            catch { }
 
             var planes = AdjacentPlanes(f, axisLocal);
             foreach (var pf in planes) r.Ends.Add(MakeFlat(pf, s, comp, ctx));
