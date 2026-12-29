@@ -63,44 +63,56 @@ namespace BtrLibrary
                     if (type != (int)swSelectType_e.swSelSKETCHSEGS && type != (int)swSelectType_e.swSelEXTSKETCHSEGS) continue;
                     if (!(sm.GetSelectedObject6(i, -1) is ISketchLine line) || !(line is ISketchSegment seg)) continue;
                     var comp = sm.GetSelectedObjectsComponent4(i, -1) as IComponent2;
-                    var sketch = seg.GetSketch();
-                    var toModel = (MathTransform)sketch.ModelToSketchTransform.Inverse();
-                    double[] Map(double[] v, bool vec)
-                    {
-                        if (vec)
-                        {
-                            var m = (IMathVector)((IMathVector)mu.CreateVector(v)).MultiplyTransform(toModel);
-                            if (comp != null) m = (IMathVector)m.MultiplyTransform(comp.Transform2);
-                            return (double[])m.ArrayData;
-                        }
-                        var q = (IMathPoint)((IMathPoint)mu.CreatePoint(v)).MultiplyTransform(toModel);
-                        if (comp != null) q = (IMathPoint)q.MultiplyTransform(comp.Transform2);
-                        return (double[])q.ArrayData;
-                    }
-                    var sp = (ISketchPoint)line.GetStartPoint2();
-                    var ep = (ISketchPoint)line.GetEndPoint2();
-                    var p0 = Map(new[] { sp.X, sp.Y, sp.Z }, false);
-                    var p1 = Map(new[] { ep.X, ep.Y, ep.Z }, false);
-                    var d = V.Sub(p1, p0);
-                    double len = V.Len(d);
-                    if (len < 0.25 * In) continue;
                     if (list.Exists(t => t.Seg == seg)) continue;
-
-                    IFeature plane = null;
-                    if (((IFeature)sketch).GetParents() is object[] parents && parents.Length > 0 && parents[0] is IFeature pf
-                        && pf.GetTypeName2() == "RefPlane")
-                        plane = comp != null ? comp.FeatureByName(pf.Name) as IFeature : pf;
-
-                    list.Add(new TubeLine
-                    {
-                        Seg = seg, Start = sp, Comp = comp, Plane = plane,
-                        P0 = p0, D = V.Mul(d, 1 / len), N = V.Norm(Map(new double[] { 0, 0, 1 }, true)),
-                        LengthIn = Math.Round(len / In, 3),
-                    });
+                    var tl = FromSegment(app, seg, comp);
+                    if (tl != null) list.Add(tl);
                 }
                 catch (Exception ex) { MateLog.Write("tube line: couldn't read a selected line: " + ex.Message); }
             }
             return list;
+        }
+
+        /// <summary>
+        /// A sketch line in assembly space: ends through the sketch's ModelToSketchTransform, then the layout component's
+        /// transform (null comp = a sketch in the assembly itself). Null if it isn't a line or is under 1/4".
+        /// </summary>
+        public static TubeLine FromSegment(ISldWorks app, ISketchSegment seg, IComponent2 comp)
+        {
+            if (!(seg is ISketchLine line)) return null;
+            var mu = (IMathUtility)app.GetMathUtility();
+            var sketch = seg.GetSketch();
+            var toModel = (MathTransform)sketch.ModelToSketchTransform.Inverse();
+            double[] Map(double[] v, bool vec)
+            {
+                if (vec)
+                {
+                    var m = (IMathVector)((IMathVector)mu.CreateVector(v)).MultiplyTransform(toModel);
+                    if (comp != null) m = (IMathVector)m.MultiplyTransform(comp.Transform2);
+                    return (double[])m.ArrayData;
+                }
+                var q = (IMathPoint)((IMathPoint)mu.CreatePoint(v)).MultiplyTransform(toModel);
+                if (comp != null) q = (IMathPoint)q.MultiplyTransform(comp.Transform2);
+                return (double[])q.ArrayData;
+            }
+            var sp = (ISketchPoint)line.GetStartPoint2();
+            var ep = (ISketchPoint)line.GetEndPoint2();
+            var p0 = Map(new[] { sp.X, sp.Y, sp.Z }, false);
+            var p1 = Map(new[] { ep.X, ep.Y, ep.Z }, false);
+            var d = V.Sub(p1, p0);
+            double len = V.Len(d);
+            if (len < 0.25 * In) return null;
+
+            IFeature plane = null;
+            if (((IFeature)sketch).GetParents() is object[] parents && parents.Length > 0 && parents[0] is IFeature pf
+                && pf.GetTypeName2() == "RefPlane")
+                plane = comp != null ? comp.FeatureByName(pf.Name) as IFeature : pf;
+
+            return new TubeLine
+            {
+                Seg = seg, Start = sp, Comp = comp, Plane = plane,
+                P0 = p0, D = V.Mul(d, 1 / len), N = V.Norm(Map(new double[] { 0, 0, 1 }, true)),
+                LengthIn = Math.Round(len / In, 3),
+            };
         }
 
         public static string Run(ISldWorks app, IModelDoc2 doc, List<TubeLine> lines)
@@ -179,27 +191,36 @@ namespace BtrLibrary
                 failed.Add("sketch-plane mate failed");
             if (!Coincident(doc, sd => onLine.Select2(true, 1), sd => l.Seg.Select4(true, sd), "tube plane ~ line"))
                 failed.Add("line mate failed");
-            if (Math.Abs(shift) < 1e-6)
-            {
-                if (!Coincident(doc, sd => front.Select2(true, 1), sd => l.Start.Select4(true, sd), "tube end ~ start point"))
-                    failed.Add("end mate failed");
-            }
-            else
-            {
-                // Distance from the line's start point to the tube's end, flipped if it lands on the wrong side.
-                bool placed = false;
-                foreach (bool flip in new[] { false, true })
-                {
-                    var m = Distance(doc, sd => front.Select2(true, 1), sd => l.Start.Select4(true, sd), Math.Abs(shift), flip, "tube end ~ start point (distance)");
-                    if (m == null) continue;
-                    doc.EditRebuild3();
-                    var t = (double[])tube.Transform2.ArrayData;
-                    if (V.Len(V.Sub(new[] { t[9], t[10], t[11] }, origin)) < 1e-4) { placed = true; break; }
-                    Mater.Delete(doc, m);
-                }
-                if (!placed) failed.Add("end distance mate failed");
-            }
+            var endWhy = MateEnd(doc, tube, front, sd => l.Start.Select4(true, sd), shift, origin);
+            if (endWhy != null) failed.Add(endWhy);
             return failed.Count == 0 ? null : string.Join(", ", failed);
+        }
+
+        /// <summary>The tube's Front plane on the line's start point: coincident, or a distance mate when the end is
+        /// trimmed or extended (checked after a rebuild and flipped if it lands the wrong way). Null when it held.</summary>
+        internal static string MateEnd(IModelDoc2 doc, IComponent2 tube, IFeature front, Func<SelectData, bool> selPoint, double shift, double[] origin)
+        {
+            if (Math.Abs(shift) < 1e-6)
+                return Coincident(doc, sd => front.Select2(true, 1), selPoint, "tube end ~ start point") ? null : "end mate failed";
+            foreach (bool flip in new[] { false, true })
+            {
+                var m = Distance(doc, sd => front.Select2(true, 1), selPoint, Math.Abs(shift), flip, "tube end ~ start point (distance)");
+                if (m == null) continue;
+                doc.EditRebuild3();
+                var t = (double[])tube.Transform2.ArrayData;
+                if (V.Len(V.Sub(new[] { t[9], t[10], t[11] }, origin)) < 1e-4) return null;
+                Mater.Delete(doc, m);
+            }
+            return "end distance mate failed";
+        }
+
+        /// <summary>The tube part's Front, Top and Right planes (its first three reference planes), or null.</summary>
+        internal static IFeature[] Planes(IComponent2 tube)
+        {
+            var planes = new List<IFeature>();
+            for (var f = tube.FirstFeature() as IFeature; f != null; f = f.GetNextFeature() as IFeature)
+                if (f.GetTypeName2() == "RefPlane") planes.Add(f);
+            return planes.Count < 3 ? null : planes.Take(3).ToArray();
         }
 
         private static object Distance(IModelDoc2 doc, Func<SelectData, bool> a, Func<SelectData, bool> b, double metres, bool flip, string what)

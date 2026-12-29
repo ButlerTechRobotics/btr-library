@@ -25,6 +25,7 @@ namespace BtrLibrary
         private TaskpaneView _view;
         private LibraryPane _pane;
         private Hotkeys _keys;
+        private TubeWatch _watch;
 
         public bool ConnectToSW(object ThisSW, int Cookie)
         {
@@ -47,6 +48,7 @@ namespace BtrLibrary
                     SketchPattern = () => pane.SketchPattern(),
                 };
                 BridgeHost.Attach(_app, _pane);
+                _watch = new TubeWatch(_app, (doc, rep) => pane.ShowTubes(doc, rep));
                 // Load the McMaster hardware catalogue now: it sets ScrewSize's head/nut/spacer sizes, which the
                 // planners read before they ever build a part.
                 if (!McMaster.Ready && McMaster.LoadError != null) System.Diagnostics.Debug.WriteLine(McMaster.LoadError);
@@ -62,6 +64,8 @@ namespace BtrLibrary
         public bool DisconnectFromSW()
         {
             BridgeHost.Detach();
+            _watch?.Dispose();
+            _watch = null;
             _keys?.Dispose();
             _keys = null;
             try { _view?.DeleteView(); } catch { /* SOLIDWORKS is shutting down */ }
