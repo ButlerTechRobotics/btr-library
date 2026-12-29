@@ -60,6 +60,7 @@ namespace BtrLibrary
         private readonly Label _status = new Label();
         private readonly LinkLabel _root = new LinkLabel();
         private readonly LinkLabel _update = new LinkLabel { Visible = false };
+        private readonly LinkLabel _tubes = new LinkLabel { Visible = false };
         private string _updateUrl;
 
         private readonly System.Windows.Forms.Timer _debounce = new System.Windows.Forms.Timer { Interval = 200 };
@@ -245,9 +246,20 @@ namespace BtrLibrary
             _update.Margin = new Padding(0, 0, 0, 3);
             _update.LinkClicked += (s, e) => { if (_updateUrl != null) Process.Start(_updateUrl); };
             _tips.SetToolTip(_update, "Download the new installer (close SOLIDWORKS before running it)");
-            footerRows.Controls.Add(_update, 0, 0);
-            footerRows.Controls.Add(_status, 0, 1);
-            footerRows.Controls.Add(_root, 0, 2);
+            _tubes.AutoSize = true;
+            _tubes.Font = BtrFonts.UiMedium(9.5f);
+            _tubes.LinkBehavior = LinkBehavior.HoverUnderline;
+            _tubes.Margin = new Padding(0, 0, 0, 3);
+            _tubes.LinkClicked += (s, e) => Run(() =>
+            {
+                var doc = _app.ActiveDoc as IModelDoc2;
+                if (doc is IAssemblyDoc) SetStatus(TubeCheck.Update(_app, doc));
+            });
+            _tips.SetToolTip(_tubes, "Resize and re-trim the tubes whose layout sketch lines changed (one undo)");
+            footerRows.Controls.Add(_tubes, 0, 0);
+            footerRows.Controls.Add(_update, 0, 1);
+            footerRows.Controls.Add(_status, 0, 2);
+            footerRows.Controls.Add(_root, 0, 3);
             _footer.Dock = DockStyle.Bottom;
             _footer.AutoSize = true;
             _footer.Padding = new Padding(12, 6, 12, 8);
@@ -394,6 +406,7 @@ namespace BtrLibrary
             _sub.ForeColor = p.Ink2;
             _desc.ForeColor = p.Ink2;
             _update.LinkColor = _update.ActiveLinkColor = _update.VisitedLinkColor = p.Accent;
+            _tubes.LinkColor = _tubes.ActiveLinkColor = _tubes.VisitedLinkColor = p.Accent;
             foreach (var l in new[] { _url, _root })
             {
                 l.LinkColor = p.Blue;
@@ -923,6 +936,7 @@ namespace BtrLibrary
         private void Run(Action action)
         {
             var old = Cursor.Current;
+            TubeWatch.Busy++;
             try
             {
                 Cursor.Current = Cursors.WaitCursor;
@@ -941,7 +955,32 @@ namespace BtrLibrary
             finally
             {
                 Cursor.Current = old;
+                TubeWatch.Busy--;
+                TubeWatch.Current?.Soon();
             }
+        }
+
+        /// <summary>The tube banner: "2 tubes out of date. Update" for the active assembly, hidden when all match.</summary>
+        internal void ShowTubes(IModelDoc2 doc, TubeCheck.Report rep)
+        {
+            if (IsDisposed) return;
+            bool show = doc != null && rep.Any;
+            if (show)
+            {
+                string text = rep.Text();
+                if (rep.Stale > 0)
+                {
+                    const string link = "Update";
+                    _tubes.Text = text + ". " + link;
+                    _tubes.LinkArea = new LinkArea(_tubes.Text.Length - link.Length, link.Length);
+                }
+                else
+                {
+                    _tubes.Text = text + " (delete those tubes or undo the sketch change)";
+                    _tubes.LinkArea = new LinkArea(0, 0);
+                }
+            }
+            _tubes.Visible = show;
         }
 
         /// <summary>The scanned library (replaced as a whole on each scan, so safe to read from the bridge thread).</summary>

@@ -133,6 +133,22 @@ namespace BtrLibrary
 
         private void BuildContext()
         {
+            // Tubes whose layout sketch lines changed since they were made (TubeCheck): first, whatever is selected.
+            try
+            {
+                var tubes = TubeCheck.Check(_app, _doc);
+                if (tubes.Stale > 0)
+                    _context.Add(new Line
+                    {
+                        Context = true, Keys = "update tube tubes out of date",
+                        Text = tubes.Stale == 1 ? "Update 1 out-of-date tube" : $"Update {tubes.Stale} out-of-date tubes",
+                        Sub = "Their layout lines changed · resized and re-trimmed to the lines as they are now, one undo"
+                              + (tubes.Gone > 0 ? $" · {tubes.Gone} tube(s) lost their line: delete those yourself" : ""),
+                        Run = () => TubeCheck.Update(_app, _doc),
+                    });
+            }
+            catch (Exception ex) { MateLog.Write("tube check (popup): " + ex.Message); }
+
             // A closed sketch outline: a real plate part from it (an assembly sketch can't be extruded).
             var plateNotes = new List<string>();
             var plates = PlateSketch.Read(_app, _doc, plateNotes);

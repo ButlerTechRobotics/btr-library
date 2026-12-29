@@ -22,6 +22,8 @@ src/
   Fasteners.cs        Bolt plan from head hole(s) + far hole/face: grip → stock length, nut, gap spacer
   Motors.cs           MotorKind table (bolt circles); mount = centre hole + bolt hole; mates motor by finding its ring
   TubeFrame.cs        Box tube along layout sketch lines: card, corners (L/T trims), mates, records
+  TubeCheck.cs        Out-of-date check for those tubes (records vs the sketch now) and Update
+  TubeWatch.cs        Runs TubeCheck after assembly rebuilds / document switches (events start a timer)
   PlateSketch.cs      Plate from a closed sketch outline: loops → part (fully defined sketch) → placed and held
   SketchPatterns.cs   Shift+A in a sketch: motor bolt patterns, gear/belt/chain axle pairs at exact C-C (floating, internally defined)
   QuickInsert.cs      A-key popup (search + context lines from the selection) and Search.Norm (1/2 = .5 = 0.500)
@@ -292,7 +294,7 @@ Rules learned building it:
   - The butting tube stops a·(1+|cos φ|)/sin φ from the joint (a = in-plane half-width).
   - At an L the through tube is extended to cover the butting tube's end.
   - Verified 2026-12-16: 24/12/10" lines → 25/11/7" tubes.
-- **Records for the coming out-of-date check:** an assembly custom property per tube, `BTR Tube <component>` = `v1|group|line|start|end|startEnd|endEnd`. The line itself is found through the tube's mate.
+- **Records for the out-of-date check** (TubeCheck, below): an assembly custom property per tube, `BTR Tube <component>` = `v1|group|line|start|end|startEnd|endEnd`. The line itself is found through the tube's mate.
   - Tube parts also carry `BTR Tube` = `WxHxwall|length|holes`.
 
 **Plate from sketch** (PlateSketch.cs): an assembly sketch can't be extruded, so this makes a real part. Click one line of a closed outline, then A → "Plate from this sketch".
@@ -347,6 +349,22 @@ Rules learned building it:
   same-axis, same-radius neighbours on that component. On the test plates: 232 round faces → 6 holes.
 - **Library parts open writable** (Inserter.AddFile + MakeWritable). Opened read-only, mating marked them changed and
   every assembly save asked for Save As on each. A file read-only on disk still opens read-only.
+
+## Out-of-date check for tubes (added 2026-12-28, verified in SOLIDWORKS on an assembly sketch)
+
+Edit a layout line → the pane footer shows "1 tube out of date. Update" and the A popup's first line is "Update 1
+out-of-date tube". Nothing changes until the user picks Update. Not yet tried on a sketch inside a layout part.
+- **TubeWatch:** ActiveModelDocChangeNotify and the assembly's RegenPostNotify2 only restart a 0.9 s timer. The check
+  runs from the timer on the UI thread, never inside the event, and waits while a sketch is open or the pane is busy
+  (`TubeWatch.Busy`, counted in LibraryPane.Run).
+- **TubeCheck.Check** is read-only. It finds each tube's line and start point through its mates, rebuilds the joints from
+  the records, reruns TubeFrame.Cuts, and compares length and start (0.0015"). Flat/Standing comes from the tube's
+  Y axis against the sketch normal. Lightweight and suppressed tubes are skipped; a tube with no line is "line gone".
+- **TubeCheck.Update** (one undo): delete the end mate, ReplaceComponents2 with re-attach (the sketch-plane and line
+  mates carry over), redo the end mate (TubeFrame.MateEnd), rewrite the records. The replaced component is a new object
+  with a new name, so it is found by path and position, and all old record keys are deleted before new ones are added.
+- **A mate to a sketch in the assembly itself reports the ROOT component as its owner** (`IsRoot()`, Transform2 null),
+  not null as a selection does. Reading its transform threw on every check, so the banner never showed (2026-12-28).
 
 ## BTR Lighten (added 2026-12-15, verified in SOLIDWORKS on a Test Gearbox plate)
 
